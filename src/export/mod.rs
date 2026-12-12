@@ -1,5 +1,6 @@
 //! Writing a block grid to the files Minecraft tools load.
 
+mod litematic;
 mod mcedit;
 mod sponge;
 mod structure;
@@ -46,12 +47,7 @@ pub fn export(g: &BlockGrid, v: &McVersion, f: Format, path: &Path) -> io::Resul
         Format::Structure => return structure::export(g, v, path),
         Format::Sponge => sponge::encode(g, v)?,
         Format::McEdit => mcedit::encode(g, v)?,
-        Format::Litematic => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Este formato todavía no está disponible.",
-            ));
-        }
+        Format::Litematic => litematic::encode(g, v)?,
     };
     write_atomic(path, &bytes)?;
     Ok(vec![path.to_path_buf()])
@@ -238,14 +234,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_formats_are_unsupported() {
-        let d = dir("pending");
-        let e = export(&full(1), &VERSIONS[0], Format::Litematic, &d.join("a")).unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::Unsupported);
-        assert_eq!(count(&d), 0);
-    }
-
-    #[test]
     fn format_not_of_the_version_errs() {
         let d = dir("wrong-format");
         let new = VERSIONS.last().unwrap();
@@ -268,6 +256,19 @@ mod tests {
             assert_eq!(export(&full(2), v, f, &path).unwrap(), [path.as_path()]);
             let nbt = gunzip(&fs::read(&path).unwrap()).unwrap();
             assert!(nbt.starts_with(b"\x0a\x00\x09Schematic"), "{name}");
+        }
+        assert_eq!(count(&d), 2);
+    }
+
+    #[test]
+    fn litematic_is_written() {
+        let d = dir("litematic");
+        for (v, name) in [(&VERSIONS[0], "a"), (VERSIONS.last().unwrap(), "b")] {
+            let path = d.join(name);
+            let files = export(&full(2), v, Format::Litematic, &path).unwrap();
+            assert_eq!(files, [path.as_path()]);
+            let nbt = gunzip(&fs::read(&path).unwrap()).unwrap();
+            assert!(nbt.starts_with(b"\x0a\x00\x00"), "{name}");
         }
         assert_eq!(count(&d), 2);
     }
