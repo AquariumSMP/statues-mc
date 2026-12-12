@@ -36,7 +36,8 @@ pub fn validate_username(s: &str) -> bool {
     (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-pub fn fetch_skin(username: &str) -> Result<Skin, FetchError> {
+/// The skin and the PNG it was decoded from.
+pub fn fetch_skin(username: &str) -> Result<(Skin, Vec<u8>), FetchError> {
     if !validate_username(username) {
         return Err(FetchError::InvalidName);
     }
@@ -59,7 +60,8 @@ pub fn fetch_skin(username: &str) -> Result<Skin, FetchError> {
         FetchError::NotFound => bad("no se encontró la imagen de la skin"),
         e => e,
     })?;
-    decode_skin(&png, arms).map_err(|e| bad(&e.to_string()))
+    let skin = decode_skin(&png, arms).map_err(|e| bad(&e.to_string()))?;
+    Ok((skin, png))
 }
 
 fn get(agent: &Agent, url: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
@@ -292,7 +294,7 @@ mod tests {
     #[test]
     #[ignore = "uses the real Mojang API"]
     fn fetches_a_real_skin() {
-        let skin = fetch_skin("Notch").unwrap();
+        let (skin, _) = fetch_skin("Notch").unwrap();
         println!("arms: {:?}, size: {:?}", skin.arms, skin.img.dimensions());
     }
 }

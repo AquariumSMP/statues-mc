@@ -4,7 +4,7 @@
 
 Aplicación de escritorio para Linux y Windows. Escribes el nombre de un jugador de Minecraft (Java Edition) y genera una estatua de su skin, incluida la segunda capa, con bloques que se consiguen en survival. La ves en 3D, consultas los materiales y la exportas para construirla.
 
-Solo sirve para Java Edition. Necesita conexión a internet para descargar la skin desde Mojang.
+Solo sirve para Java Edition. Necesita conexión a internet la primera vez, para descargar la skin desde Mojang.
 
 ## Conseguir el programa
 
@@ -68,7 +68,7 @@ En **Construir** se ve una capa cada vez, de abajo arriba, vista desde arriba co
 
 A la derecha están los materiales de la capa y la casilla **Hecha**. En la vista 3D, "Mostrar solo hasta la capa actual" enseña cómo debe quedar lo construido hasta ahí. Se cambia de capa con los botones "Abajo" y "Arriba", el control deslizante o las flechas del teclado.
 
-El progreso (capas hechas y capa actual) va unido a la forma de la estatua, igual que la pintura: cambiar bloques, paleta o versión no lo borra. Al abrir el programa se vuelve a cargar el último usuario (hace falta conexión). Si ese jugador cambia su skin, la estatua es otra: el trabajo anterior sigue guardado, pero el programa no puede recuperar la skin antigua, así que exporta antes si quieres conservar la estatua.
+El progreso (capas hechas y capa actual) va unido a la forma de la estatua, igual que la pintura: cambiar bloques, paleta o versión no lo borra. Cada skin descargada se guarda: al pulsar **Cargar** o abrir el programa (que vuelve a cargar el último usuario) se usa la guardada, sin conexión, aunque el jugador la haya cambiado. **Actualizar skin** descarga la actual y sustituye la guardada (si falla, se conserva). Con una skin nueva la estatua es otra: el trabajo anterior sigue guardado, pero el programa no conserva la skin antigua, así que exporta antes si quieres conservar la estatua.
 
 ## Dónde se guardan los datos
 
@@ -77,7 +77,7 @@ El progreso (capas hechas y capa actual) va unido a la forma de la estatua, igua
 | Linux | `~/.local/share/statues-mc/` |
 | Windows | `%APPDATA%\statues-mc\data\` |
 
-Contiene `settings.json` (ajustes, último usuario y reemplazos), `palettes.json`, `progress.json` (pintura y progreso de cada estatua) y `textures/`. Si un archivo está dañado, el programa avisa y no lo sobrescribe. `progress.json` no pasa de 1 MiB: si se llena, se olvidan las estatuas que llevan más tiempo sin cambios (con aviso).
+Contiene `settings.json` (ajustes, último usuario y reemplazos), `palettes.json`, `progress.json` (pintura y progreso de cada estatua), `skins/` (skins descargadas) y `textures/`. Si uno de esos `.json` de la carpeta está dañado, el programa avisa y no lo sobrescribe; una skin guardada dañada se vuelve a descargar. `progress.json` no pasa de 1 MiB: si se llena, se olvidan las estatuas que llevan más tiempo sin cambios (con aviso).
 
 La estatua mira al sur.
 

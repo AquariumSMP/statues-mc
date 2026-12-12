@@ -2,6 +2,7 @@
 
 mod blocks;
 mod blocks_data;
+mod cache;
 mod color;
 mod config;
 mod export;

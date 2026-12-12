@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, TextureHandle};
 
 use crate::blocks::{VERSIONS, find};
+use crate::cache::{self, Source};
 use crate::color::Adjust;
 use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
@@ -68,7 +69,7 @@ struct Pending {
 
 struct Download {
     name: String,
-    result: Receiver<Result<Skin, FetchError>>,
+    result: Receiver<Result<(Skin, Source), FetchError>>,
 }
 
 #[derive(Default)]
@@ -153,7 +154,7 @@ impl App {
             app.load_textures(ctx);
         }
         if !app.last_user.is_empty() {
-            app.start_download(ctx);
+            app.start_download(ctx, false);
         }
         app
     }
@@ -432,13 +433,16 @@ impl App {
         }
     }
 
-    fn start_download(&mut self, ctx: &egui::Context) {
+    /// `refresh` downloads even when the skin is saved.
+    fn start_download(&mut self, ctx: &egui::Context, refresh: bool) {
         let name = self.username.trim().to_owned();
         let (send, result) = channel();
         let (ctx, player) = (ctx.clone(), name.clone());
+        let dir = self.data.as_ref().map(|d| d.join("skins"));
         std::thread::spawn(move || {
+            let skin = cache::load(dir.as_deref(), &player, refresh, fetch_skin);
             // Fails only if the window is already gone.
-            let _ = send.send(fetch_skin(&player));
+            let _ = send.send(skin);
             ctx.request_repaint();
         });
         self.status = Status::Info(format!("Cargando la skin de {name}…"));
@@ -456,8 +460,18 @@ impl App {
         };
         let name = self.download.take().map(|d| d.name).unwrap_or_default();
         match result {
-            Ok(skin) => {
-                self.status = Status::Info(format!("Skin de {name} cargada"));
+            Ok((skin, source)) => {
+                self.status = match source {
+                    Source::Downloaded => Status::Info(format!("Skin de {name} cargada")),
+                    Source::Saved => Status::Info(format!("Skin de {name}: se usa la guardada")),
+                    Source::NotSaved(e) => Status::Error(format!(
+                        "Skin de {name} cargada, pero no se pudo guardar: {}",
+                        disk(&e)
+                    )),
+                    Source::Kept(e) => Status::Error(format!(
+                        "No se pudo actualizar la skin de {name} ({e}). Se usa la guardada."
+                    )),
+                };
                 self.state.skin = Some(skin);
                 self.last_user.clone_from(&name);
                 self.loaded = name;
@@ -501,8 +515,12 @@ impl App {
             let idle = self.download.is_none();
             let ready = idle && !self.username.trim().is_empty();
             let clicked = ui.add_enabled(ready, egui::Button::new("Cargar")).clicked();
-            if clicked || (enter && ready) {
-                self.start_download(ui.ctx());
+            let refresh = ui
+                .add_enabled(ready, egui::Button::new("Actualizar skin"))
+                .on_hover_text("Descarga la skin actual y sustituye la guardada")
+                .clicked();
+            if clicked || refresh || (enter && ready) {
+                self.start_download(ui.ctx(), refresh);
             }
             if !idle {
                 ui.spinner();
@@ -1049,7 +1067,8 @@ mod tests {
     /// The skin arriving, as on a download.
     fn arrive(app: &mut App) {
         let (send, result) = channel();
-        send.send(Ok(test_skin(ArmModel::Classic))).unwrap();
+        let skin = test_skin(ArmModel::Classic);
+        send.send(Ok((skin, Source::Downloaded))).unwrap();
         app.download = Some(Download {
             name: "Notch".to_owned(),
             result,

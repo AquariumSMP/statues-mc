@@ -267,7 +267,7 @@ mod tests {
         );
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = State {
-            skin: Some(crate::mojang::fetch_skin("Notch").unwrap()),
+            skin: Some(crate::mojang::fetch_skin("Notch").unwrap().0),
             ..State::default()
         };
         for v in [&VERSIONS[0], &VERSIONS[VERSIONS.len() - 1]] {
