@@ -154,8 +154,12 @@ pub(super) fn export(g: &BlockGrid, v: &McVersion, path: &Path) -> io::Result<Ve
     let mut files = Vec::new();
     // Nothing is replaced until every file of the set is on disk.
     let mut staged = Vec::new();
-    let mut positions =
-        String::from("Posición de cada pieza (x y z), contando desde la esquina de la estatua:\n");
+    let mut positions = format!(
+        "Solo las piezas listadas aquí son de esta estatua: cualquier otro {}_N.nbt de la \
+         carpeta es de una exportación anterior.\n\
+         Posición de cada pieza (x y z), contando desde la esquina de la estatua:\n",
+        stem.to_string_lossy()
+    );
     for y in starts(1) {
         for z in starts(2) {
             for x in starts(0) {

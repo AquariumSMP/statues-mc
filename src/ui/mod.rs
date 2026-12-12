@@ -240,7 +240,7 @@ impl App {
         if self.state.skin.is_some() && self.grid.is_none() && !self.dirty {
             warn(
                 ui,
-                "No queda ningún bloque permitido: activa alguna familia",
+                "No queda ningún bloque permitido: activa una familia o quita exclusiones.",
             );
         }
         let mut wanted = None;
@@ -285,7 +285,9 @@ impl App {
             Some(format!(
                 "La estatua supera los {} bloques por lado de un bloque de estructura. Se \
                  escribirán varios archivos {stem}_N.nbt y {stem}_posiciones.txt en esa \
-                 carpeta, y se reemplazarán los que ya existan con esos nombres.",
+                 carpeta, y se reemplazarán los que ya existan con esos nombres. Solo las piezas \
+                 listadas en {stem}_posiciones.txt son de esta estatua: cualquier otro \
+                 {stem}_N.nbt de la carpeta es de una exportación anterior.",
                 structure_limit(version)
             ))
         } else if path != chosen && path.exists() {

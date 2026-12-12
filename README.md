@@ -88,7 +88,7 @@ Consigue el bloque con `/give @p structure_block`, ponlo en modo cargar (Load), 
 
 ### Estatuas en varias piezas
 
-Un bloque de estructura carga como máximo 32 bloques por lado antes de 1.16 y 48 desde 1.16. Si la estatua es mayor en cualquier dirección, se escriben `nombre_1.nbt`, `nombre_2.nbt`, etc. y `nombre_posiciones.txt`, con la posición `x y z` de cada pieza respecto a la esquina de la estatua (la de x, y, z menores: abajo, al oeste y al norte). Antes de 1.16, incluso la escala 1 con relieve puede salir en dos piezas.
+Un bloque de estructura carga como máximo 32 bloques por lado antes de 1.16 y 48 desde 1.16. Si la estatua es mayor en cualquier dirección, se escriben `nombre_1.nbt`, `nombre_2.nbt`, etc. y `nombre_posiciones.txt`, con la posición `x y z` de cada pieza respecto a la esquina de la estatua (la de x, y, z menores: abajo, al oeste y al norte). Solo las piezas listadas en ese archivo son de la estatua: cualquier otro `nombre_N.nbt` de la carpeta es de una exportación anterior (no se borra). Antes de 1.16, incluso la escala 1 con relieve puede salir en dos piezas.
 
 Para colocarlas:
 
