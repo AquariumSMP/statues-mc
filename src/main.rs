@@ -10,6 +10,7 @@ mod materials;
 mod model;
 mod mojang;
 mod skin;
+mod ui;
 
 use eframe::egui;
 
