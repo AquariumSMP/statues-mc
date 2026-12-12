@@ -37,11 +37,12 @@ pub fn quantize(
         i as u16 + 1
     };
     let mut matched: HashMap<[u8; 3], u16> = HashMap::new();
+    let mut fill = None;
     let mut cells = Vec::with_capacity(v.cells.len());
     for cell in &v.cells {
         cells.push(match *cell {
             Cell::Air => 0,
-            Cell::Fill => index(filler()),
+            Cell::Fill => *fill.get_or_insert_with(|| index(filler())),
             Cell::Skin(rgb) => match matched.get(&rgb) {
                 Some(&k) => k,
                 None => {
