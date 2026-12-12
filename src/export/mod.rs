@@ -85,21 +85,56 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
     Ok(path.with_file_name(temp))
 }
 
-/// Replaces `path` only once the new content is fully on disk.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// New content on disk beside its destination, not yet in place. Dropping it discards it.
+pub(crate) struct Staged {
+    temp: PathBuf,
+    dest: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // Nothing left to remove once committed; on failure the first error is the one to report.
+        let _ = fs::remove_file(&self.temp);
+    }
+}
+
+pub(crate) fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<Staged> {
     let temp = temp_path(path)?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    let result = written.and_then(|()| fs::rename(&temp, path));
-    if result.is_err() {
-        // The first error is the one worth reporting.
-        let _ = fs::remove_file(&temp);
+    let staged = Staged {
+        temp,
+        dest: path.to_path_buf(),
+    };
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(staged)
+}
+
+/// Moves every staged file into place, or none if a destination cannot be replaced.
+pub(crate) fn commit(files: Vec<Staged>) -> io::Result<()> {
+    for f in &files {
+        // Windows also refuses to rename over a read-only file.
+        if fs::metadata(&f.dest)
+            .is_ok_and(|m| m.is_dir() || (cfg!(windows) && m.permissions().readonly()))
+        {
+            return Err(io::Error::other(format!(
+                "No se puede reemplazar {}.",
+                f.dest.display()
+            )));
+        }
     }
-    result
+    for f in &files {
+        fs::rename(&f.temp, &f.dest)?;
+    }
+    Ok(())
+}
+
+/// Replaces `path` only once the new content is fully on disk.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    commit(vec![write_temp(path, bytes)?])
 }
 
 /// Uncompressed NBT of a gzipped file.
@@ -180,7 +215,14 @@ mod tests {
     fn split_over_limit() {
         let d = dir("split-old");
         let path = d.join("alex.nbt");
-        let files = export(&full(33), &VERSIONS[0], Format::Structure, &path).unwrap();
+        let mut g = full(33);
+        g.palette.push(block("minecraft:white_wool"));
+        g.cells[32] = 2; // x = 32, the first cell of the second piece.
+        let files = export(&g, &VERSIONS[0], Format::Structure, &path).unwrap();
+        let edge = structure::decode(&fs::read(d.join("alex_2.nbt")).unwrap()).unwrap();
+        assert_eq!(edge.size, [1, 32, 32]);
+        assert_eq!(edge.cells[0], 2);
+        assert!(edge.cells[1..].iter().all(|&k| k == 1));
         assert_eq!(files.len(), 9);
         assert_eq!(count(&d), 9);
         assert!((1..=8).all(|n| files.contains(&d.join(format!("alex_{n}.nbt")))));
@@ -207,6 +249,18 @@ mod tests {
         assert_eq!(files, [d.join("a_1.nbt"), d.join("a_posiciones.txt")]);
         let txt = fs::read_to_string(&files[1]).unwrap();
         assert!(txt.contains("a_1.nbt: 32 32 32"), "{txt}");
+    }
+
+    #[test]
+    fn failed_split_keeps_old_pieces() {
+        let d = dir("split-keep");
+        fs::write(d.join("a_1.nbt"), b"old").unwrap();
+        fs::create_dir(d.join("a_2.nbt")).unwrap();
+        let path = d.join("a.nbt");
+        assert!(export(&full(33), &VERSIONS[0], Format::Structure, &path).is_err());
+        assert_eq!(fs::read(d.join("a_1.nbt")).unwrap(), b"old");
+        // Only what was there before: no new pieces and no temporaries.
+        assert_eq!(count(&d), 2);
     }
 
     #[test]

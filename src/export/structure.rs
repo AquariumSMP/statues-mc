@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::blocks::McVersion;
-use crate::export::{block_state, gzip_nbt, write_atomic};
+use crate::export::{block_state, commit, gzip_nbt, write_atomic, write_temp};
 use crate::grid::BlockGrid;
 
 /// First DataVersion (1.16) whose structure block takes 48 blocks per side instead of 32.
@@ -99,7 +99,7 @@ pub fn encode(g: &BlockGrid, v: &McVersion) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-fn decode(bytes: &[u8]) -> io::Result<BlockGrid> {
+pub(super) fn decode(bytes: &[u8]) -> io::Result<BlockGrid> {
     let s: Structure =
         fastnbt::from_bytes(&crate::export::gunzip(bytes)?).map_err(io::Error::other)?;
     let v = crate::blocks::VERSIONS
@@ -147,6 +147,8 @@ pub(super) fn export(g: &BlockGrid, v: &McVersion, path: &Path) -> io::Result<Ve
     };
     let starts = |axis: usize| (0..g.size[axis]).step_by(limit as usize);
     let mut files = Vec::new();
+    // Nothing is replaced until every file of the set is on disk.
+    let mut staged = Vec::new();
     let mut positions =
         String::from("Posición de cada pieza (x y z), contando desde la esquina de la estatua:\n");
     for y in starts(1) {
@@ -159,7 +161,7 @@ pub(super) fn export(g: &BlockGrid, v: &McVersion, path: &Path) -> io::Result<Ve
                     continue;
                 }
                 let file = named(format!("_{}.nbt", files.len() + 1));
-                write_atomic(&file, &gzip_nbt(&piece, None)?)?;
+                staged.push(write_temp(&file, &gzip_nbt(&piece, None)?)?);
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 positions.push_str(&format!("{name}: {x} {y} {z}\n"));
                 files.push(file);
@@ -167,7 +169,8 @@ pub(super) fn export(g: &BlockGrid, v: &McVersion, path: &Path) -> io::Result<Ve
         }
     }
     let txt = named("_posiciones.txt".to_string());
-    write_atomic(&txt, positions.as_bytes())?;
+    staged.push(write_temp(&txt, positions.as_bytes())?);
+    commit(staged)?;
     files.push(txt);
     Ok(files)
 }
