@@ -1,6 +1,7 @@
 //! What is kept between sessions: JSON files in the user's data folder. Whatever is read back is
 //! untrusted, and a file that cannot be understood is never written over.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,53 @@ pub const PALETTES: &str = "palettes.json";
 pub const PROGRESS: &str = "progress.json";
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_NAME: usize = 60;
+
+/// The work on one statue, by `geometry_key`.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Statue {
+    /// Layers built, counting from 0 at the bottom.
+    pub done: BTreeSet<u32>,
+    /// The layer being built.
+    pub layer: u32,
+    /// Painted cells, by block id.
+    pub paint: BTreeMap<String, Vec<[u32; 3]>>,
+    /// Larger for the statue changed more recently.
+    pub used: u64,
+}
+
+pub type Progress = BTreeMap<String, Statue>;
+
+/// Writes the progress, forgetting the statues changed longest ago until it can be read back.
+/// Returns how many were forgotten; `keep` is never one of them.
+pub fn save_progress(path: &Path, progress: &mut Progress, keep: &str) -> io::Result<usize> {
+    // Compact, unlike the other files: pretty printing takes a line per coordinate.
+    let encode = |p: &Progress| serde_json::to_vec(p).map_err(io::Error::other);
+    let fits = |json: &[u8]| json.len() as u64 <= MAX_FILE;
+    if let Some(statue) = progress.get(keep)
+        && !fits(&encode(&[(keep.to_owned(), statue.clone())].into())?)
+    {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let mut forgotten = 0;
+    let mut json = encode(progress)?;
+    while !fits(&json) {
+        let oldest = progress
+            .iter()
+            .filter(|(key, _)| *key != keep)
+            .min_by_key(|(_, statue)| statue.used)
+            .map(|(key, _)| key.clone());
+        let Some(oldest) = oldest else { break };
+        progress.remove(&oldest);
+        forgotten += 1;
+        json = encode(progress)?;
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::export::write_atomic(path, &json)?;
+    Ok(forgotten)
+}
 
 /// `None` when the system gives no folder for the user's data.
 pub fn dir() -> Option<PathBuf> {
@@ -164,6 +212,35 @@ mod tests {
         assert_eq!(palette.name, "Paleta");
         assert_eq!(palette.blocks, ["minecraft:stone"]);
         assert_eq!(palette_name(&"é".repeat(200)).chars().count(), MAX_NAME);
+    }
+
+    #[test]
+    fn progress_is_pruned_to_what_can_be_read_back() {
+        let dir = test_dir("prune");
+        let path = dir.join(PROGRESS);
+        let statue = |used, cells: u32| Statue {
+            paint: [("minecraft:stone".to_owned(), vec![[100; 3]; cells as usize])].into(),
+            used,
+            ..Statue::default()
+        };
+        let mut progress: Progress = [
+            ("old".to_owned(), statue(1, 30_000)),
+            ("new".to_owned(), statue(3, 30_000)),
+            ("current".to_owned(), statue(0, 30_000)),
+        ]
+        .into();
+        assert_eq!(save_progress(&path, &mut progress, "current").unwrap(), 1);
+        let Loaded::Ok(read) = load_from::<Progress>(&path) else {
+            panic!("not loaded");
+        };
+        assert_eq!(read, progress);
+        assert!(read.contains_key("current") && read.contains_key("new"));
+        // One that cannot fit by itself costs nobody else theirs, nor the file.
+        progress.insert("current".to_owned(), statue(9, 200_000));
+        assert!(save_progress(&path, &mut progress, "current").is_err());
+        assert_eq!(progress.len(), 2);
+        assert!(matches!(load_from::<Progress>(&path), Loaded::Ok(p) if p == read));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

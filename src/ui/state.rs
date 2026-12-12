@@ -39,7 +39,7 @@ impl Default for State {
 pub fn generate(s: &State) -> Option<Result<BlockGrid, EmptyPalette>> {
     let voxels = build(s.skin.as_ref()?, &s.options);
     let pal = palette(s.version, &s.allowed);
-    Some(quantize(&voxels, &s.adjust, &pal).map(|g| apply(g, &s.edits)))
+    Some(quantize(&voxels, &s.adjust, &pal).map(|g| apply(g, &s.edits, s.version)))
 }
 
 /// The chosen path with the extension of `f`; structure blocks also restrict the name.

@@ -20,7 +20,7 @@ const HOSTS: [&str; 2] = ["piston-meta.mojang.com", "piston-data.mojang.com"];
 const MAX_JSON: u64 = 1024 * 1024;
 const MAX_JAR: u64 = 256 * 1024 * 1024;
 const MAX_ENTRY: u64 = 1024 * 1024;
-/// Written last: its presence means the cache is complete.
+/// Written last, naming the textures asked for: it means the cache is complete.
 const MARKER: &str = "version.txt";
 /// Atlas entry that is plain white, for faces drawn in a flat color.
 pub const WHITE: &str = "__white";
@@ -111,7 +111,10 @@ fn read_limited(source: impl std::io::Read, limit: u64) -> Option<Vec<u8>> {
 
 /// `None` when there is no complete cache.
 pub fn load_cached(dir: &Path) -> Option<HashMap<String, RgbaImage>> {
-    if !dir.join(MARKER).is_file() {
+    let marker = std::fs::File::open(dir.join(MARKER)).ok()?;
+    let marker = String::from_utf8(read_limited(marker, MAX_ENTRY)?).ok()?;
+    let asked: BTreeSet<&str> = marker.lines().collect();
+    if !all_names().iter().all(|n| asked.contains(n.as_str())) {
         return None;
     }
     let tiles: HashMap<String, RgbaImage> = all_names()
@@ -231,7 +234,9 @@ fn store(dir: &Path, jar: &[u8], version: &str) -> Result<(), TextureError> {
     if stored == 0 {
         return Err(TextureError::BadResponse);
     }
-    std::fs::write(dir.join(MARKER), version).map_err(|_| TextureError::Disk)
+    let names: Vec<String> = all_names().into_iter().collect();
+    let marker = format!("{version}\n{}", names.join("\n"));
+    std::fs::write(dir.join(MARKER), marker).map_err(|_| TextureError::Disk)
 }
 
 pub struct Atlas {
@@ -404,6 +409,10 @@ mod tests {
         assert!(store(&dir, &jar("unknown"), "1.1").is_err());
         assert!(load_cached(&dir).is_none());
         assert!(store(&dir, b"not a zip", "1.2").is_err());
+        // A cache made when the program asked for fewer textures is stale.
+        store(&dir, &jar("stone"), "1.0").unwrap();
+        std::fs::write(dir.join(MARKER), "1.0\nstone").unwrap();
+        assert!(load_cached(&dir).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -3,7 +3,7 @@
 use eframe::egui::{self, Button, ScrollArea};
 
 use crate::blocks::find;
-use crate::grid::Edits;
+use crate::grid::{Edits, geometry_key};
 
 use super::palettes::{block_picker, icon};
 use super::state::display_name;
@@ -169,27 +169,36 @@ impl App {
         }
     }
 
-    /// Paint belongs to one shape of the statue, and no edit may bring in a block that the
-    /// version does not have.
+    /// Paint and progress belong to one shape of the statue: they are put away when it changes
+    /// and brought back when it returns. Without a skin there is no shape yet.
     pub(super) fn check_edits(&mut self) {
-        let geometry = (self.state.skin.clone(), self.state.options);
-        if self.geometry.as_ref().is_some_and(|old| *old != geometry) {
-            let painted = self.state.edits.paint.len();
-            if painted > 0 {
-                self.warnings
-                    .push(format!("Se descartaron {painted} bloques pintados"));
-                self.state.edits.paint.clear();
+        if let Some(skin) = &self.state.skin {
+            let key = geometry_key(&self.loaded, skin, &self.state.options);
+            if key != self.key {
+                self.save_progress();
+                self.key = key;
+                // Older states hold paint for another shape.
+                self.history.clear();
+                let statue = self.progress.get(&self.key);
+                self.done = statue.map(|s| s.done.clone()).unwrap_or_default();
+                if let Some(s) = statue {
+                    self.guide.layer = s.layer;
+                }
+                self.state.edits.paint = statue
+                    .into_iter()
+                    .flat_map(|s| &s.paint)
+                    .filter_map(|(id, cells)| Some((find(id)?.id, cells)))
+                    .flat_map(|(id, cells)| cells.iter().map(move |&cell| (cell, id)))
+                    .collect();
             }
-            // Older states hold paint for another shape.
-            self.history.clear();
         }
-        self.geometry = Some(geometry);
-        let dropped = self.state.edits.prune(self.state.version);
-        if dropped > 0 {
-            self.history.clear();
+        let version = self.state.version;
+        let skipped = self.state.edits.unavailable(version);
+        if skipped > 0 && self.warned.insert(version.name) {
             self.warnings.push(format!(
-                "Se descartaron {dropped} cambios con bloques que no existen en {}",
-                self.state.version.name
+                "{skipped} cambios usan bloques que no existen en {}: se conservan, pero no se \
+                 aplican",
+                version.name
             ));
         }
     }

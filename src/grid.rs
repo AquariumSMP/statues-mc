@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use crate::blocks::{BlockDef, McVersion, filler, find, nearest};
 use crate::color::{Adjust, adjust, to_oklab};
-use crate::model::{Cell, Voxels};
+use crate::model::{Cell, Options, Voxels};
+use crate::skin::Skin;
 
 pub struct BlockGrid {
     pub size: [u32; 3],
@@ -91,25 +92,32 @@ impl Edits {
         }
     }
 
-    /// Drops what would bring in a block that `v` does not have; returns how much was dropped.
-    pub fn prune(&mut self, v: &McVersion) -> usize {
-        let exists = |id: &str| find(id).is_some_and(|b| b.since <= v.data_version);
-        let before = self.replace.len() + self.paint.len();
-        self.replace.retain(|(_, to)| exists(to));
-        self.paint.retain(|(_, id)| exists(id));
-        before - self.replace.len() - self.paint.len()
+    /// How many changes bring in a block that `v` does not have. They are kept, not applied.
+    pub fn unavailable(&self, v: &McVersion) -> usize {
+        let replace = self.replace.iter().map(|&(_, to)| to);
+        let paint = self.paint.iter().map(|&(_, id)| id);
+        replace
+            .chain(paint)
+            .filter(|id| block_in(id, v).is_none())
+            .count()
     }
+}
+
+fn block_in(id: &str, v: &McVersion) -> Option<&'static BlockDef> {
+    find(id).filter(|b| b.since <= v.data_version)
 }
 
 /// The final statue: replacements, then paint. The palette keeps only the blocks in use, each
 /// once, in order of first appearance. Painting air does nothing.
-pub fn apply(grid: BlockGrid, edits: &Edits) -> BlockGrid {
+pub fn apply(grid: BlockGrid, edits: &Edits, v: &McVersion) -> BlockGrid {
     if edits.replace.is_empty() && edits.paint.is_empty() {
         return grid;
     }
     let mut slots = grid.palette.clone();
     for (from, to) in &edits.replace {
-        let Some(to) = find(to) else { continue };
+        let Some(to) = block_in(to, v) else {
+            continue;
+        };
         for slot in slots.iter_mut().filter(|b| b.id == *from) {
             *slot = to;
         }
@@ -121,7 +129,7 @@ pub fn apply(grid: BlockGrid, edits: &Edits) -> BlockGrid {
         .filter(|([x, y, z], _)| *x < sx && *y < sy && *z < sz)
         .filter_map(|&([x, y, z], id)| {
             let i = (y as usize * sz as usize + z as usize) * sx as usize + x as usize;
-            Some((i, find(id)?))
+            Some((i, block_in(id, v)?))
         })
         .collect();
     let mut palette: Vec<&'static BlockDef> = Vec::new();
@@ -149,25 +157,33 @@ pub fn apply(grid: BlockGrid, edits: &Edits) -> BlockGrid {
     }
 }
 
-/// FNV-1a 64 of what is built: the same statue gets the same key in every session.
-pub fn grid_key(g: &BlockGrid) -> String {
-    let size = g.size.iter().flat_map(|n| n.to_le_bytes());
-    let cells = g.cells.iter().flat_map(|k| k.to_le_bytes());
-    // The separator keeps "ab","c" apart from "a","bc".
-    let ids = g.palette.iter().flat_map(|b| b.id.bytes().chain([0]));
-    let hash = size
-        .chain(cells)
-        .chain(ids)
+/// Identifies the shape of a statue: whose skin, what it looks like and how it is built. Not the
+/// blocks, so that paint and progress outlast a change of block, palette or version.
+pub fn geometry_key(user: &str, skin: &Skin, o: &Options) -> String {
+    // FNV-1a 64.
+    let hash = skin
+        .img
+        .as_raw()
+        .iter()
+        .copied()
+        .chain([skin.arms as u8])
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, byte| {
             (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    format!("{hash:016x}")
+    format!(
+        "{}-{hash:016x}-{}-{:?}-{:?}",
+        user.to_ascii_lowercase(),
+        o.scale,
+        o.overlay,
+        o.interior
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::blocks::{Family, VERSIONS, family_ids, palette};
+    use crate::model::{Interior, Overlay};
 
     fn voxels(cells: Vec<Cell>) -> Voxels {
         Voxels {
@@ -190,37 +206,52 @@ mod tests {
         g.palette.iter().map(|b| b.id).collect()
     }
 
+    fn latest() -> &'static McVersion {
+        &VERSIONS[VERSIONS.len() - 1]
+    }
+
     const STONE: &str = "minecraft:stone";
     const TUFF: &str = "minecraft:tuff";
     const DIRT: &str = "minecraft:cobblestone";
 
     #[test]
-    fn key_is_stable_and_follows_the_statue() {
-        let key = grid_key(&statue());
-        assert_eq!(key, grid_key(&statue()));
-        let mut other = statue();
-        other.cells[0] = 2;
-        assert_ne!(key, grid_key(&other));
-        let mut edits = Edits::default();
-        edits.replace(TUFF, DIRT);
-        assert_ne!(key, grid_key(&apply(statue(), &edits)));
-        // Painting a block as it already was changes nothing.
-        let mut edits = Edits::default();
-        edits.paint([0, 0, 0], STONE);
-        assert_eq!(key, grid_key(&apply(statue(), &edits)));
+    fn key_follows_the_geometry_only() {
+        use crate::skin::{ArmModel, test_skin};
+        let skin = test_skin(ArmModel::Classic);
+        let o = Options::default();
+        let key = geometry_key("Notch", &skin, &o);
+        assert_eq!(key, geometry_key("notch", &skin, &o));
+        assert_ne!(key, geometry_key("jeb_", &skin, &o));
+        assert_ne!(key, geometry_key("Notch", &test_skin(ArmModel::Slim), &o));
+        let mut painted = skin.clone();
+        painted.img.get_pixel_mut(8, 8).0[0] ^= 1;
+        assert_ne!(key, geometry_key("Notch", &painted, &o));
+        for other in [
+            Options { scale: 2, ..o },
+            Options {
+                overlay: Overlay::Flat,
+                ..o
+            },
+            Options {
+                interior: Interior::Solid,
+                ..o
+            },
+        ] {
+            assert_ne!(key, geometry_key("Notch", &skin, &other));
+        }
     }
 
     #[test]
     fn replacement_merges_and_materials_add_up() {
         let mut edits = Edits::default();
         edits.replace(TUFF, STONE);
-        let g = apply(statue(), &edits);
+        let g = apply(statue(), &edits, latest());
         assert_eq!(ids(&g), [STONE]);
         assert_eq!(g.cells, [1, 1, 0, 1]);
         assert_eq!(crate::materials::materials(&g)[0].count, 3);
         // In order: what became stone follows stone.
         edits.replace(STONE, DIRT);
-        assert_eq!(ids(&apply(statue(), &edits)), [DIRT]);
+        assert_eq!(ids(&apply(statue(), &edits, latest())), [DIRT]);
     }
 
     #[test]
@@ -231,26 +262,27 @@ mod tests {
         edits.paint([0, 0, 0], DIRT);
         edits.paint([2, 0, 0], DIRT);
         edits.paint([9, 9, 9], DIRT);
-        let g = apply(statue(), &edits);
+        let g = apply(statue(), &edits, latest());
         assert_eq!(ids(&g), [DIRT, TUFF]);
         assert_eq!(g.cells, [1, 2, 0, 2]);
         // Replacing later includes what was painted.
         edits.replace(DIRT, STONE);
-        assert_eq!(ids(&apply(statue(), &edits)), [STONE, TUFF]);
+        assert_eq!(ids(&apply(statue(), &edits, latest())), [STONE, TUFF]);
     }
 
     #[test]
-    fn older_version_drops_unavailable_targets() {
+    fn unavailable_targets_are_kept_but_not_applied() {
         let mut edits = Edits::default();
         edits.replace(STONE, TUFF);
-        edits.replace(TUFF, DIRT);
-        edits.paint([0, 0, 0], TUFF);
-        edits.paint([1, 0, 0], STONE);
-        assert_eq!(edits.prune(&VERSIONS[VERSIONS.len() - 1]), 0);
+        edits.paint([1, 0, 0], TUFF);
+        let kept = edits.clone();
         // Tuff does not exist in 1.12.2.
-        assert_eq!(edits.prune(&VERSIONS[0]), 2);
-        assert_eq!(edits.replace, [(TUFF, DIRT)]);
-        assert_eq!(edits.paint, [([1, 0, 0], STONE)]);
+        assert_eq!(edits.unavailable(&VERSIONS[0]), 2);
+        assert_eq!(edits.unavailable(latest()), 0);
+        let g = apply(statue(), &edits, &VERSIONS[0]);
+        assert_eq!(ids(&g), ids(&statue()));
+        assert_eq!(g.cells, statue().cells);
+        assert_eq!(edits, kept);
     }
 
     #[test]

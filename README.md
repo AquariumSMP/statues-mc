@@ -49,7 +49,7 @@ Lo que ves (vista 3D, materiales, capas y archivo exportado) es siempre la misma
 
 ## Texturas
 
-La primera vez, el programa descarga el `client.jar` de la última versión desde los servidores de Mojang y guarda solo las texturas de los bloques que usa. No se distribuye ninguna textura con el programa. Sin conexión se ven colores planos y el botón **Reintentar** vuelve a probar. La casilla **Texturas** las desactiva.
+La primera vez que están activadas, el programa descarga el `client.jar` de la última versión desde los servidores de Mojang y guarda solo las texturas de los bloques que usa. No se distribuye ninguna textura con el programa. Sin conexión se ven colores planos y el botón **Reintentar** vuelve a probar. La casilla **Texturas** las desactiva (y entonces no se descarga nada). Si una versión nueva del programa necesita texturas que no pidió antes, vuelve a descargarlas.
 
 ## Paletas
 
@@ -60,7 +60,7 @@ En **Paletas** eliges los bloques con sus iconos: uno a uno, por familia ("Todo"
 - **Reemplazar** cambia un bloque por otro en toda la estatua: botón "Cambiar por…" en los materiales, o clic derecho sobre un bloque en la vista 3D. Los reemplazos activos aparecen en el panel izquierdo, con "Quitar".
 - **Pintar**: elige la herramienta **Pincel** y un bloque, y haz clic en la vista 3D. Arrastrar sigue girando. **Deshacer** (o Ctrl+Z) revierte los últimos cambios y **Borrar pintura** quita todos los bloques pintados.
 
-La pintura **no se guarda al cerrar** el programa, y se descarta (con aviso) si cambias de skin, escala, 2ª capa o interior. Los reemplazos sí se guardan. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se descartan.
+La pintura va unida a la forma de la estatua (usuario, skin, escala, 2ª capa e interior): al cambiar de forma se guarda aparte y vuelve cuando recuperas la anterior. Los reemplazos valen para todas. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se conservan pero no se aplican (con aviso).
 
 ## Construir por capas
 
@@ -68,7 +68,7 @@ En **Construir** se ve una capa cada vez, de abajo arriba, vista desde arriba co
 
 A la derecha están los materiales de la capa y la casilla **Hecha**. En la vista 3D, "Mostrar solo hasta la capa actual" enseña cómo debe quedar lo construido hasta ahí. Se cambia de capa con los botones "Abajo" y "Arriba", el control deslizante o las flechas del teclado.
 
-El progreso va unido a la estatua exacta: si cambias un bloque, la escala o la skin, empieza de cero, y vuelve al recuperar la estatua anterior. Si pintaste bloques, exporta antes de cerrar.
+El progreso (capas hechas y capa actual) va unido a la forma de la estatua, igual que la pintura: cambiar bloques, paleta o versión no lo borra. Al abrir el programa se vuelve a cargar el último usuario (hace falta conexión). Si ese jugador cambia su skin, la estatua es otra: el trabajo anterior sigue guardado, pero el programa no puede recuperar la skin antigua, así que exporta antes si quieres conservar la estatua.
 
 ## Dónde se guardan los datos
 
@@ -77,7 +77,7 @@ El progreso va unido a la estatua exacta: si cambias un bloque, la escala o la s
 | Linux | `~/.local/share/statues-mc/` |
 | Windows | `%APPDATA%\statues-mc\data\` |
 
-Contiene `settings.json` (ajustes, último usuario y reemplazos), `palettes.json`, `progress.json` y `textures/`. Si un archivo está dañado, el programa avisa y no lo sobrescribe.
+Contiene `settings.json` (ajustes, último usuario y reemplazos), `palettes.json`, `progress.json` (pintura y progreso de cada estatua) y `textures/`. Si un archivo está dañado, el programa avisa y no lo sobrescribe. `progress.json` no pasa de 1 MiB: si se llena, se olvidan las estatuas que llevan más tiempo sin cambios (con aviso).
 
 La estatua mira al sur.
 

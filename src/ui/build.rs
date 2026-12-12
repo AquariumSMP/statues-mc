@@ -1,6 +1,6 @@
 //! The layer by layer guide: a plan of one layer, its materials and what is already built.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use eframe::egui::epaint::Vertex;
 use eframe::egui::{
@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::blocks::{BlockDef, find};
-use crate::config::{self, PROGRESS};
+use crate::config::{self, PROGRESS, Statue};
 use crate::grid::BlockGrid;
 use crate::materials::materials_layer;
 use crate::textures::{Side, WHITE, texture_name};
@@ -18,9 +18,6 @@ use super::palettes::icon;
 use super::state::display_name;
 use super::viewer::{Atlas, visible_faces};
 use super::{App, Status, disk};
-
-/// Layers done of each statue, by `grid_key`. Layers count from 0 at the bottom.
-pub(super) type Progress = BTreeMap<String, BTreeSet<u32>>;
 
 pub(super) struct Guide {
     pub layer: u32,
@@ -156,7 +153,11 @@ impl App {
     }
 
     pub(super) fn go_to_layer(&mut self, layer: u32) {
-        let layer = layer.min(self.layers().saturating_sub(1));
+        // Without a statue the layer being built must not be lost.
+        let Some(top) = self.layers().checked_sub(1) else {
+            return;
+        };
+        let layer = layer.min(top);
         if layer != self.guide.layer {
             self.guide.layer = layer;
             if self.guide.cut {
@@ -166,21 +167,54 @@ impl App {
     }
 
     pub(super) fn set_done(&mut self, layer: u32, done: bool) {
-        let layers = self.progress.entry(self.key.clone()).or_default();
         if done {
-            layers.insert(layer);
+            self.done.insert(layer);
         } else {
-            layers.remove(&layer);
+            self.done.remove(&layer);
         }
-        if layers.is_empty() {
+        self.save_progress();
+    }
+
+    /// Keeps the paint, the layer and the done layers of the current statue, on disk if they
+    /// changed.
+    pub(super) fn save_progress(&mut self) {
+        if self.key.is_empty() {
+            return;
+        }
+        let mut paint: BTreeMap<String, Vec<[u32; 3]>> = BTreeMap::new();
+        for &(cell, id) in &self.state.edits.paint {
+            paint.entry(id.to_owned()).or_default().push(cell);
+        }
+        let old = self.progress.get(&self.key);
+        let mut statue = Statue {
+            done: self.done.clone(),
+            layer: self.guide.layer,
+            paint,
+            used: old.map_or(0, |s| s.used),
+        };
+        let empty = statue.done.is_empty() && statue.paint.is_empty() && statue.layer == 0;
+        if old == Some(&statue) || (old.is_none() && empty) {
+            return;
+        }
+        if empty {
             self.progress.remove(&self.key);
+        } else {
+            let last = self.progress.values().map(|s| s.used).max();
+            statue.used = last.unwrap_or(0).saturating_add(1);
+            self.progress.insert(self.key.clone(), statue);
         }
         let Some(dir) = &self.data else { return };
         if self.keep_progress {
             return;
         }
-        if let Err(e) = config::save_to(&dir.join(PROGRESS), &self.progress) {
-            self.status = Status::Error(format!("No se guardó el progreso: {}", disk(&e)));
+        match config::save_progress(&dir.join(PROGRESS), &mut self.progress, &self.key) {
+            Ok(0) => {}
+            Ok(n) => self.warnings.push(format!(
+                "{PROGRESS} está lleno: se olvidó el trabajo de {n} estatuas antiguas"
+            )),
+            Err(e) => {
+                self.status = Status::Error(format!("No se guardó el progreso: {}", disk(&e)));
+            }
         }
     }
 
@@ -207,9 +241,8 @@ impl App {
         let (layer, total) = (self.guide.layer, grid.size[1]);
         let lines = materials_layer(grid, layer);
         // A hand edited file may list layers the statue does not have.
-        let done = self.progress.get(&self.key);
-        let count = done.map_or(0, |d| d.range(..total).count());
-        let mut this = done.is_some_and(|d| d.contains(&layer));
+        let count = self.done.range(..total).count();
+        let mut this = self.done.contains(&layer);
 
         ui.heading(format!("Capa {}", layer + 1));
         if ui.checkbox(&mut this, "Hecha").changed() {

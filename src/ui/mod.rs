@@ -6,7 +6,7 @@ mod palettes;
 mod state;
 mod viewer;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -14,16 +14,16 @@ use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, Tex
 
 use crate::blocks::{VERSIONS, find};
 use crate::color::Adjust;
-use crate::config::{self, Loaded, PALETTES, PROGRESS, RawPalette, SETTINGS, Settings};
+use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
-use crate::grid::{BlockGrid, Edits, grid_key};
+use crate::grid::{BlockGrid, Edits};
 use crate::materials::{Line, materials};
-use crate::model::{Interior, Options, Overlay};
+use crate::model::{Interior, Overlay};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
 
-use build::{Guide, Progress};
+use build::Guide;
 use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
@@ -33,6 +33,8 @@ const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Flat, "Plana"),
     (Overlay::Hidden, "Oculta"),
 ];
+
+const PALETTES_KEPT: &str = "Los cambios de paletas no se guardarán: palettes.json está dañado";
 
 const INTERIORS: [(Interior, &str); 2] = [(Interior::Hollow, "Hueco"), (Interior::Solid, "Macizo")];
 
@@ -132,11 +134,13 @@ pub struct App {
     search: String,
     /// Edits before each change, newest last.
     history: Vec<Edits>,
-    /// What the painted cells refer to.
-    geometry: Option<(Option<Skin>, Options)>,
     guide: Guide,
-    /// `grid_key` of `grid`.
+    /// `geometry_key` of the statue that paint and `done` refer to; empty before any skin.
     key: String,
+    /// Layers built of that statue.
+    done: BTreeSet<u32>,
+    /// Versions already warned about changes they cannot apply.
+    warned: BTreeSet<&'static str>,
     progress: Progress,
     keep_progress: bool,
 }
@@ -145,7 +149,12 @@ impl App {
     pub fn new(ctx: &egui::Context) -> Self {
         let mut app = Self::default();
         app.load_data(config::dir());
-        app.load_textures(ctx);
+        if app.wants_textures() {
+            app.load_textures(ctx);
+        }
+        if !app.last_user.is_empty() {
+            app.start_download(ctx);
+        }
         app
     }
 
@@ -185,12 +194,24 @@ impl App {
         if unknown > 0 {
             self.warnings.push(ignored(unknown));
         }
-        match config::load_from::<Progress>(&dir.join(PROGRESS)) {
+        let mut progress = config::load_from::<Progress>(&dir.join(PROGRESS));
+        // Painted blocks this program does not know would be lost on the next save.
+        if let Loaded::Ok(p) = &progress
+            && p.values()
+                .flat_map(|s| s.paint.keys())
+                .any(|id| find(id).is_none())
+        {
+            progress = Loaded::Corrupt("tiene bloques desconocidos".to_owned());
+        }
+        match progress {
             Loaded::Missing => {}
             Loaded::Ok(progress) => self.progress = progress,
             Loaded::Corrupt(why) => {
                 self.keep_progress = true;
-                self.warnings.push(unusable(PROGRESS, &why));
+                self.warnings.push(format!(
+                    "{} La pintura y el progreso no se guardarán.",
+                    unusable(PROGRESS, &why)
+                ));
             }
         }
         self.data = Some(dir);
@@ -264,6 +285,7 @@ impl App {
     fn save_palettes(&mut self) {
         let Some(dir) = &self.data else { return };
         if self.keep_palettes {
+            self.status = Status::Error(PALETTES_KEPT.to_owned());
             return;
         }
         if let Err(e) = config::save_to(&dir.join(PALETTES), self.library.all()) {
@@ -328,6 +350,9 @@ impl App {
                 if unknown > 0 {
                     text = format!("{text}. {}", ignored(unknown));
                 }
+                if self.keep_palettes {
+                    text = format!("{text}. {PALETTES_KEPT}");
+                }
                 Status::Info(text)
             }
         };
@@ -378,10 +403,18 @@ impl App {
         }
     }
 
+    /// Enabled and never asked for.
+    fn wants_textures(&self) -> bool {
+        !self.flat && matches!(self.textures, Textures::Off)
+    }
+
     fn texture_controls(&mut self, ui: &mut egui::Ui) {
         let mut on = !self.flat;
-        ui.checkbox(&mut on, "Texturas");
+        let toggled = ui.checkbox(&mut on, "Texturas").changed();
         self.flat = !on;
+        if toggled && self.wants_textures() {
+            self.load_textures(ui.ctx());
+        }
         match &self.textures {
             Textures::Loading(_) => {
                 ui.horizontal(|ui| {
@@ -444,7 +477,6 @@ impl App {
         self.grid = generate(&self.state).and_then(Result::ok);
         let grid = self.grid.as_ref();
         self.lines = grid.map(materials).unwrap_or_default();
-        self.key = grid.map(grid_key).unwrap_or_default();
         if let Some(grid) = grid {
             self.guide.layer = self.guide.layer.min(grid.size[1].saturating_sub(1));
         }
@@ -737,6 +769,7 @@ fn disk(e: &std::io::Error) -> &'static str {
     match e.kind() {
         std::io::ErrorKind::PermissionDenied => "no hay permiso para escribir",
         std::io::ErrorKind::StorageFull => "no queda espacio en el disco",
+        std::io::ErrorKind::FileTooLarge => "hay demasiados bloques pintados",
         _ => "error al escribir en el disco",
     }
 }
@@ -855,6 +888,7 @@ impl eframe::App for App {
         // A drag saves once, when it is over.
         if !self.adjusting {
             self.save_settings();
+            self.save_progress();
         }
     }
 }
@@ -962,18 +996,6 @@ mod tests {
         assert!(!ids(&app).contains(&"minecraft:bricks"));
         assert!(app.history.is_empty());
 
-        // A new scale discards the paint and says so.
-        app.picked(viewer::Pick {
-            cell: face.cell,
-            block: face.block,
-            secondary: false,
-        });
-        app.state.options.scale = 2;
-        app.dirty = true;
-        app.regenerate();
-        assert!(app.state.edits.paint.is_empty() && app.history.is_empty());
-        assert_eq!(app.warnings, ["Se descartaron 1 bloques pintados"]);
-
         for i in 0..150 {
             let mut edits = app.state.edits.clone();
             edits.paint([i, 0, 0], "minecraft:bricks");
@@ -995,11 +1017,19 @@ mod tests {
             stored(&dir).state.edits.replace,
             [("minecraft:stone", "minecraft:tuff")]
         );
-        app.state.version = &VERSIONS[0];
-        app.dirty = true;
-        app.regenerate();
-        assert!(app.state.edits.replace.is_empty());
+        app.state.edits.paint([0, 0, 0], "minecraft:tuff");
+        let edits = app.state.edits.clone();
+        // Twice to 1.12.2, which has no tuff: nothing is lost and it is said once.
+        for v in [0, VERSIONS.len() - 1, 0] {
+            app.state.version = &VERSIONS[v];
+            app.dirty = true;
+            app.regenerate();
+        }
+        assert_eq!(app.state.edits, edits);
+        assert_eq!(app.warnings.len(), 2);
         assert!(app.warnings[1].contains("1.12.2"));
+        app.save_settings();
+        assert_eq!(stored(&dir).state.edits.replace, edits.replace);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1016,27 +1046,81 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The skin arriving, as on a download.
+    fn arrive(app: &mut App) {
+        let (send, result) = channel();
+        send.send(Ok(test_skin(ArmModel::Classic))).unwrap();
+        app.download = Some(Download {
+            name: "Notch".to_owned(),
+            result,
+        });
+        app.poll_download();
+        app.regenerate();
+    }
+
     #[test]
-    fn progress_survives_a_restart() {
+    fn work_survives_a_restart() {
         let dir = config::test_dir("progress");
         let mut app = stored(&dir);
-        app.state.skin = Some(test_skin(ArmModel::Classic));
-        app.dirty = true;
-        app.regenerate();
+        arrive(&mut app);
+        app.state.edits.paint([0, 0, 0], "minecraft:bricks");
+        app.state.edits.replace("minecraft:stone", "minecraft:tuff");
+        app.go_to_layer(5);
         app.set_done(0, true);
         app.set_done(3, true);
         app.set_done(3, false);
+        app.save_progress();
+        app.save_settings();
 
-        let again = stored(&dir);
-        assert_eq!(again.progress, app.progress);
-        assert_eq!(again.progress[&app.key].len(), 1);
+        let mut again = stored(&dir);
+        assert_eq!(again.username, "Notch");
+        // Startup generates before there is any skin, and must not save over the work.
+        again.regenerate();
+        again.save_progress();
+        arrive(&mut again);
+        assert_eq!(again.state.edits, app.state.edits);
+        assert_eq!(again.guide.layer, 5);
+        assert_eq!(again.done, [0].into());
 
         std::fs::write(dir.join(PROGRESS), "[1]").unwrap();
         let mut broken = stored(&dir);
         assert_eq!(broken.warnings.len(), 1);
+        arrive(&mut broken);
         broken.set_done(1, true);
         assert_eq!(std::fs::read_to_string(dir.join(PROGRESS)).unwrap(), "[1]");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn paint_and_progress_follow_the_geometry_not_the_blocks() {
+        let mut app = loaded();
+        app.state.edits.paint([0, 0, 0], "minecraft:bricks");
+        app.go_to_layer(4);
+        app.set_done(0, true);
+        let change = |app: &mut App, scale| {
+            app.state.options.scale = scale;
+            app.dirty = true;
+            app.regenerate();
+        };
+        change(&mut app, 2);
+        assert!(app.state.edits.paint.is_empty() && app.done.is_empty());
+        assert!(app.history.is_empty());
+        change(&mut app, 1);
+        assert_eq!(app.state.edits.paint, [([0, 0, 0], "minecraft:bricks")]);
+        assert_eq!((app.guide.layer, app.done.len()), (4, 1));
+        // Other blocks, same statue.
+        app.state.allowed = vec!["minecraft:stone"];
+        app.dirty = true;
+        app.regenerate();
+        assert_eq!((app.state.edits.paint.len(), app.done.len()), (1, 1));
+    }
+
+    #[test]
+    fn textures_are_wanted_only_when_enabled() {
+        let mut app = App::default();
+        assert!(app.wants_textures());
+        app.flat = true;
+        assert!(!app.wants_textures());
     }
 
     #[test]
@@ -1064,6 +1148,11 @@ mod tests {
             Command::Create("x".to_owned(), Vec::new()),
             &eframe::Frame::_new_kittest(),
         );
+        assert!(matches!(&app.status, Status::Error(e) if e.contains("no se guardar")));
+        let shared = dir.join("shared.json");
+        app.export_palette(&shared);
+        app.import_palette(&shared);
+        assert!(matches!(&app.status, Status::Info(t) if t.contains("no se guardar")));
         app.save_settings();
         for file in [SETTINGS, PALETTES] {
             assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "roto");

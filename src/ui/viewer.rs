@@ -292,7 +292,7 @@ pub fn show(
     let ppp = ui.ctx().pixels_per_point();
     let texture = atlas.map(|(id, _)| id);
     let key = egui::IdSalt::new((faces, view, area, texture, ppp.to_bits()));
-    type Cached = Arc<(Mesh, Vec<usize>)>;
+    type Cached = (Arc<Mesh>, Arc<Vec<usize>>);
     let cached = ui.data(|d| d.get_temp::<(egui::IdSalt, Cached)>(response.id));
     let projection = Projection::new(faces, cam, rect);
     let drawn = match cached {
@@ -300,13 +300,13 @@ pub fn show(
         _ => {
             let order = draw_order(faces, cam);
             let mesh = tessellate(faces, &order, &projection, atlas, ppp);
-            let drawn = Arc::new((mesh, order));
+            let drawn = (Arc::new(mesh), Arc::new(order));
             ui.data_mut(|d| d.insert_temp(response.id, (key, drawn.clone())));
             drawn
         }
     };
     let painter = ui.painter_at(rect);
-    painter.add(Shape::mesh(drawn.0.clone()));
+    painter.add(Shape::Mesh(drawn.0.clone()));
 
     let pointer = response.hover_pos().filter(|_| !response.dragged())?;
     let face = &faces[pick(faces, &drawn.1, &projection, pointer)?];
@@ -438,6 +438,27 @@ mod tests {
             out.textures_delta.clear();
             assert_eq!(vertices, quads * 4);
         }
+    }
+
+    #[test]
+    fn the_mesh_is_not_copied_every_frame() {
+        let ctx = egui::Context::default();
+        let mut cam = Camera::default();
+        let faces = visible_faces(&grid([1; 3], vec![1]), None);
+        let mut frame = || {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                show(ui, &faces, &mut cam, None);
+            });
+            out.textures_delta.clear();
+            let mesh = out.shapes.into_iter().find_map(|s| match s.shape {
+                Shape::Mesh(m) => Some(m),
+                _ => None,
+            });
+            mesh.unwrap()
+        };
+        // The first frame may still be settling the size of the window.
+        frame();
+        assert!(Arc::ptr_eq(&frame(), &frame()));
     }
 
     /// A single face of a one-block statue, textured with the whole atlas.
