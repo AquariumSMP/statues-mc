@@ -40,7 +40,7 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
    - **2ª capa**: relieve (sobresale un bloque), plana (pintada encima) u oculta.
    - **Interior**: hueco o macizo (relleno de roca, `cobblestone`).
    - **Brillo, contraste, saturación**: cambian la skin antes de elegir los bloques.
-   - **Familias de bloques** y **Excluir bloques**: qué bloques puede usar. Para usar solo piedra, deja marcada únicamente "Piedra y variantes". La familia "Caros" viene desactivada.
+   - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "Solo esta familia" en "Piedra y variantes". La familia "Caros" viene desactivada.
 3. En la vista 3D, arrastra para girar y usa la rueda para acercar.
 4. Debajo está la lista de materiales, con el total y los stacks. **Copiar** la pone en el portapapeles.
 5. **Exportar…** y elige el formato.

@@ -1,36 +1,28 @@
 //! The window: controls on the left, preview in the middle, materials below it.
 
+mod palettes;
 mod state;
 mod viewer;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, TextureHandle};
 
-use crate::blocks::{Family, VERSIONS, palette};
+use crate::blocks::{VERSIONS, find};
 use crate::color::Adjust;
+use crate::config::{self, Loaded, PALETTES, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
 use crate::grid::BlockGrid;
 use crate::materials::{Line, materials};
 use crate::model::{Interior, Overlay};
-use crate::mojang::{FetchError, fetch_skin};
+use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
 
+use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
-
-const FAMILIES: [(Family, &str); 8] = [
-    (Family::Wool, "Lana"),
-    (Family::Concrete, "Hormigón"),
-    (Family::Terracotta, "Terracota"),
-    (Family::Planks, "Madera (tablones)"),
-    (Family::Stone, "Piedra y variantes"),
-    (Family::Masonry, "Ladrillos, areniscas y prismarina"),
-    (Family::Other, "Otros"),
-    (Family::Expensive, "Caros (minerales, netherita…)"),
-];
 
 const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Relief, "Relieve"),
@@ -48,10 +40,22 @@ enum Status {
     Error(String),
 }
 
-/// An export waiting for the user to accept that files get replaced.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Mode {
+    #[default]
+    View,
+    Palettes,
+}
+
+/// Something that waits for the user to accept it.
+enum Action {
+    /// An export that replaces files.
+    Export(Format, PathBuf),
+    DeletePalette,
+}
+
 struct Pending {
-    format: Format,
-    path: PathBuf,
+    action: Action,
     question: String,
 }
 
@@ -101,13 +105,189 @@ pub struct App {
     adjusting: bool,
     status: Status,
     pending: Option<Pending>,
+    mode: Mode,
+    library: Library,
+    editor: Editor,
+    /// Where settings and palettes are kept; `None` keeps nothing.
+    data: Option<PathBuf>,
+    /// Set when the file on disk could not be understood, so that it is not overwritten.
+    keep_settings: bool,
+    keep_palettes: bool,
+    /// The settings as last written.
+    saved: Option<Settings>,
+    last_user: String,
+    /// Problems with the stored files, shown until closed.
+    warnings: Vec<String>,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Self {
         let mut app = Self::default();
+        app.load_data(config::dir());
         app.load_textures(ctx);
         app
+    }
+
+    fn load_data(&mut self, dir: Option<PathBuf>) {
+        let Some(dir) = dir else {
+            self.warnings.push(
+                "No hay carpeta de datos: los ajustes y las paletas no se conservarán".to_owned(),
+            );
+            return;
+        };
+        let settings = match config::load_from::<Settings>(&dir.join(SETTINGS)) {
+            Loaded::Missing => Settings::default(),
+            Loaded::Ok(settings) => settings,
+            Loaded::Corrupt(why) => {
+                self.keep_settings = true;
+                self.warnings.push(unusable(SETTINGS, &why));
+                Settings::default()
+            }
+        };
+        let raw = match config::load_from::<Vec<RawPalette>>(&dir.join(PALETTES)) {
+            Loaded::Missing => Vec::new(),
+            Loaded::Ok(raw) => raw,
+            Loaded::Corrupt(why) => {
+                self.keep_palettes = true;
+                self.warnings.push(unusable(PALETTES, &why));
+                Vec::new()
+            }
+        };
+        let mut unknown = 0;
+        let palettes = raw.into_iter().map(|p| {
+            let (palette, n) = p.resolve();
+            unknown += n;
+            palette
+        });
+        self.library = Library::new(palettes.collect(), &settings.palette);
+        if unknown > 0 {
+            self.warnings.push(ignored(unknown));
+        }
+        self.data = Some(dir);
+        self.apply_settings(settings);
+        self.apply_palette();
+    }
+
+    /// Values out of range are brought back into it.
+    fn apply_settings(&mut self, s: Settings) {
+        let state = &mut self.state;
+        let version = VERSIONS.iter().find(|v| v.name == s.version);
+        state.version = version.unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
+        state.options = s.options;
+        state.options.scale = state.options.scale.clamp(1, 8);
+        state.adjust = Adjust {
+            brightness: s.adjust.brightness.clamp(-1.0, 1.0),
+            contrast: s.adjust.contrast.clamp(0.0, 2.0),
+            saturation: s.adjust.saturation.clamp(0.0, 2.0),
+        };
+        if validate_username(&s.last_user) {
+            self.username = s.last_user.clone();
+            self.last_user = s.last_user;
+        }
+        self.flat = !s.textures;
+    }
+
+    fn settings(&self) -> Settings {
+        Settings {
+            version: self.state.version.name.to_owned(),
+            options: self.state.options,
+            adjust: self.state.adjust,
+            last_user: self.last_user.clone(),
+            palette: self.library.current().name.clone(),
+            textures: !self.flat,
+        }
+    }
+
+    fn save_settings(&mut self) {
+        let Some(dir) = &self.data else { return };
+        let settings = self.settings();
+        if self.keep_settings || self.saved.as_ref() == Some(&settings) {
+            return;
+        }
+        if let Err(e) = config::save_to(&dir.join(SETTINGS), &settings) {
+            self.status = Status::Error(format!("No se guardaron los ajustes: {}", disk(&e)));
+        }
+        // Also after a failure, which would otherwise repeat every frame.
+        self.saved = Some(settings);
+    }
+
+    fn save_palettes(&mut self) {
+        let Some(dir) = &self.data else { return };
+        if self.keep_palettes {
+            return;
+        }
+        if let Err(e) = config::save_to(&dir.join(PALETTES), self.library.all()) {
+            self.status = Status::Error(format!("No se guardaron las paletas: {}", disk(&e)));
+        }
+    }
+
+    /// Generates again with the blocks of the active palette.
+    fn apply_palette(&mut self) {
+        self.state
+            .allowed
+            .clone_from(&self.library.current().blocks);
+        self.dirty = true;
+    }
+
+    fn run(&mut self, command: Command, frame: &eframe::Frame) {
+        match command {
+            Command::Select(name) => self.library.select(&name),
+            Command::Set(blocks) => {
+                *self.library.blocks_mut() = blocks;
+                self.save_palettes();
+            }
+            Command::Create(name, blocks) => {
+                self.library.add(&name, blocks);
+                self.save_palettes();
+            }
+            Command::Delete => {
+                let name = &self.library.current().name;
+                self.pending = Some(Pending {
+                    question: format!("¿Borrar la paleta \"{name}\"? No se puede deshacer."),
+                    action: Action::DeletePalette,
+                });
+            }
+            Command::Import => {
+                let chosen = palette_dialog(frame, "Importar paleta").pick_file();
+                if let Some(path) = chosen {
+                    self.import_palette(&path);
+                }
+            }
+            Command::Export => {
+                let name = self.library.current().name.replace(['/', '\\'], "_");
+                let chosen = palette_dialog(frame, "Exportar paleta")
+                    .set_file_name(format!("{name}.json"))
+                    .save_file();
+                if let Some(path) = chosen {
+                    self.export_palette(&path);
+                }
+            }
+        }
+        self.apply_palette();
+    }
+
+    fn import_palette(&mut self, path: &Path) {
+        self.status = match config::load_from::<RawPalette>(path) {
+            Loaded::Missing => Status::Error("No se encontró el archivo".to_owned()),
+            Loaded::Corrupt(why) => Status::Error(format!("No se pudo importar la paleta: {why}")),
+            Loaded::Ok(raw) => {
+                let (palette, unknown) = raw.resolve();
+                self.library.add(&palette.name, palette.blocks);
+                self.save_palettes();
+                let mut text = format!("Paleta \"{}\" importada", self.library.current().name);
+                if unknown > 0 {
+                    text = format!("{text}. {}", ignored(unknown));
+                }
+                Status::Info(text)
+            }
+        };
+    }
+
+    fn export_palette(&mut self, path: &Path) {
+        self.status = match config::save_to(path, self.library.current()) {
+            Ok(()) => Status::Info(format!("Paleta exportada:\n{}", path.display())),
+            Err(e) => Status::Error(export_error(&e)),
+        };
     }
 
     fn load_textures(&mut self, ctx: &egui::Context) {
@@ -196,6 +376,7 @@ impl App {
             Ok(skin) => {
                 self.status = Status::Info(format!("Skin de {name} cargada"));
                 self.state.skin = Some(skin);
+                self.last_user.clone_from(&name);
                 self.loaded = name;
                 self.dirty = true;
             }
@@ -239,6 +420,11 @@ impl App {
             if !idle {
                 ui.spinner();
             }
+            ui.separator();
+            ui.selectable_value(&mut self.mode, Mode::View, "Vista");
+            ui.selectable_value(&mut self.mode, Mode::Palettes, "Paletas");
+            ui.add_enabled(false, egui::Button::new("Construir"))
+                .on_disabled_hover_text("Todavía no disponible");
         });
     }
 
@@ -289,42 +475,14 @@ impl App {
         }
 
         ui.separator();
-        ui.label("Familias de bloques");
-        for (family, name) in FAMILIES {
-            let mut on = s.families.contains(&family);
-            if ui.checkbox(&mut on, name).changed() {
-                if on {
-                    s.families.push(family);
-                } else {
-                    s.families.retain(|&f| f != family);
-                }
-                changed = true;
-            }
-        }
-
-        let title = format!("Excluir bloques ({})", s.excluded.len());
-        egui::CollapsingHeader::new(title)
-            .id_salt("excluded")
-            .show(ui, |ui| {
-                if !s.excluded.is_empty() && ui.button("Quitar exclusiones").clicked() {
-                    s.excluded.clear();
-                    changed = true;
-                }
-                for block in palette(s.version, &s.families, &[]) {
-                    let mut out = s.excluded.contains(&block.id);
-                    if ui.checkbox(&mut out, display_name(block.id)).changed() {
-                        if out {
-                            s.excluded.push(block.id);
-                        } else {
-                            s.excluded.retain(|&id| id != block.id);
-                        }
-                        changed = true;
-                    }
-                }
-            });
+        let command = palettes::selector(ui, &self.library, "side");
         self.dirty |= changed;
         for r in sliders {
             self.slider_change(r.changed(), r.dragged(), r.drag_stopped());
+        }
+
+        if let Some(command) = command {
+            self.run(command, frame);
         }
 
         ui.separator();
@@ -334,7 +492,7 @@ impl App {
         if self.state.skin.is_some() && self.grid.is_none() && !self.dirty {
             warn(
                 ui,
-                "No queda ningún bloque permitido: activa una familia o quita exclusiones.",
+                "La paleta no tiene ningún bloque de esta versión: añade alguno en Paletas.",
             );
         }
         let mut wanted = None;
@@ -392,8 +550,7 @@ impl App {
         match question {
             Some(question) => {
                 self.pending = Some(Pending {
-                    format,
-                    path,
+                    action: Action::Export(format, path),
                     question,
                 });
             }
@@ -419,7 +576,11 @@ impl App {
             ui.set_max_width(420.0);
             ui.label(&pending.question);
             ui.horizontal(|ui| {
-                if ui.button("Exportar").clicked() {
+                let accept = match pending.action {
+                    Action::Export(..) => "Exportar",
+                    Action::DeletePalette => "Borrar",
+                };
+                if ui.button(accept).clicked() {
                     answer = Some(true);
                 }
                 if ui.button("Cancelar").clicked() {
@@ -434,7 +595,14 @@ impl App {
         if let Some(p) = self.pending.take()
             && accepted
         {
-            self.write(p.format, &p.path);
+            match p.action {
+                Action::Export(format, path) => self.write(format, &path),
+                Action::DeletePalette => {
+                    self.library.remove_current();
+                    self.save_palettes();
+                    self.apply_palette();
+                }
+            }
         }
     }
 
@@ -458,7 +626,12 @@ impl App {
                 }
                 ui.end_row();
                 for line in &self.lines {
-                    ui.label(display_name(line.block));
+                    ui.horizontal(|ui| {
+                        if let Some(block) = find(line.block) {
+                            ui.add(icon(self.atlas(), block, 16.0));
+                        }
+                        ui.label(display_name(line.block));
+                    });
                     ui.label(line.count.to_string());
                     ui.label(format!("{} + {}", line.stacks, line.rest));
                     ui.end_row();
@@ -467,9 +640,17 @@ impl App {
         });
     }
 
-    fn status_line(&self, ui: &mut egui::Ui) {
+    fn status_line(&mut self, ui: &mut egui::Ui) {
         // A split export lists many files.
         ScrollArea::vertical().max_height(80.0).show(ui, |ui| {
+            if !self.warnings.is_empty() {
+                for text in &self.warnings {
+                    warn(ui, text);
+                }
+                if ui.small_button("Cerrar avisos").clicked() {
+                    self.warnings.clear();
+                }
+            }
             match &self.status {
                 Status::Idle => ui.label("Escribe un nombre de usuario y pulsa Cargar"),
                 Status::Info(text) => ui.label(text),
@@ -477,6 +658,30 @@ impl App {
             };
         });
     }
+}
+
+fn unusable(file: &str, why: &str) -> String {
+    format!("No se usa {file} ({why}). No se sobrescribirá: arréglalo o bórralo.")
+}
+
+fn ignored(unknown: usize) -> String {
+    format!("{unknown} bloques desconocidos ignorados")
+}
+
+/// The system's own error text is English.
+fn disk(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "no hay permiso para escribir",
+        std::io::ErrorKind::StorageFull => "no queda espacio en el disco",
+        _ => "error al escribir en el disco",
+    }
+}
+
+fn palette_dialog(frame: &eframe::Frame, title: &str) -> rfd::FileDialog {
+    rfd::FileDialog::new()
+        .set_parent(frame)
+        .set_title(title)
+        .add_filter("json", &["json"])
 }
 
 fn warn(ui: &mut egui::Ui, text: &str) {
@@ -519,17 +724,44 @@ impl eframe::App for App {
             ui.ctx().request_repaint();
             self.regenerate();
         }
-        Panel::bottom("materials")
-            .resizable(true)
-            .default_size(200.0)
-            .min_size(80.0)
-            .show(ui, |ui| self.materials_panel(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            let mut camera = self.camera;
-            viewer::show(ui, &self.faces, &mut camera, self.atlas());
-            self.camera = camera;
-        });
+        match self.mode {
+            Mode::View => {
+                Panel::bottom("materials")
+                    .resizable(true)
+                    .default_size(200.0)
+                    .min_size(80.0)
+                    .show(ui, |ui| self.materials_panel(ui));
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut camera = self.camera;
+                    viewer::show(ui, &self.faces, &mut camera, self.atlas());
+                    self.camera = camera;
+                });
+            }
+            Mode::Palettes => {
+                let command = egui::CentralPanel::default()
+                    .show(ui, |ui| {
+                        // Apart, so that the editor can be borrowed along with the textures.
+                        let mut editor = std::mem::take(&mut self.editor);
+                        let command =
+                            editor.show(ui, &self.library, self.state.version, self.atlas());
+                        self.editor = editor;
+                        command
+                    })
+                    .inner;
+                if let Some(command) = command {
+                    self.run(command, frame);
+                }
+            }
+        }
         self.confirm(ui.ctx());
+        // Changed after the statue was generated: draw another frame to apply it.
+        if self.dirty {
+            ui.ctx().request_repaint();
+        }
+        // A drag saves once, when it is over.
+        if !self.adjusting {
+            self.save_settings();
+        }
     }
 }
 
@@ -582,6 +814,90 @@ mod tests {
         assert!(app.dirty);
     }
 
+    fn stored(dir: &Path) -> App {
+        let mut app = App::default();
+        app.load_data(Some(dir.to_owned()));
+        app
+    }
+
+    #[test]
+    fn settings_and_palettes_survive_a_restart() {
+        let dir = config::test_dir("restart");
+        let frame = eframe::Frame::_new_kittest();
+        let mut app = stored(&dir);
+        assert!(app.warnings.is_empty());
+        app.state.version = &VERSIONS[0];
+        app.state.options.scale = 3;
+        app.last_user = "Notch".to_owned();
+        app.run(
+            Command::Create("Piedra".to_owned(), vec!["minecraft:stone"]),
+            &frame,
+        );
+        app.save_settings();
+
+        let again = stored(&dir);
+        assert_eq!(again.settings(), app.settings());
+        assert_eq!(again.library, app.library);
+        assert_eq!(again.state.allowed, ["minecraft:stone"]);
+        assert_eq!(again.username, "Notch");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_files_are_not_overwritten() {
+        let dir = config::test_dir("keep");
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in [SETTINGS, PALETTES] {
+            std::fs::write(dir.join(file), "roto").unwrap();
+        }
+        let mut app = stored(&dir);
+        assert_eq!(app.warnings.len(), 2);
+        app.run(
+            Command::Create("x".to_owned(), Vec::new()),
+            &eframe::Frame::_new_kittest(),
+        );
+        app.save_settings();
+        for file in [SETTINGS, PALETTES] {
+            assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "roto");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stored_values_are_checked_and_unknown_blocks_reported() {
+        let dir = config::test_dir("ranges");
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = r#"{"version":"0.1","options":{"scale":200},"adjust":{"contrast":1e39},
+            "last_user":"../x","palette":"b"}"#;
+        std::fs::write(dir.join(SETTINGS), settings).unwrap();
+        let palettes = r#"[{"name":"a","blocks":[]},
+            {"name":"b","blocks":["minecraft:stone","nope"]}]"#;
+        std::fs::write(dir.join(PALETTES), palettes).unwrap();
+        let app = stored(&dir);
+        assert_eq!(app.state.version.name, VERSIONS[VERSIONS.len() - 1].name);
+        assert_eq!(app.state.options.scale, 8);
+        assert!(app.state.adjust.contrast <= 2.0);
+        assert_eq!(app.username, "");
+        assert_eq!(app.state.allowed, ["minecraft:stone"]);
+        assert_eq!(app.warnings, ["1 bloques desconocidos ignorados"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn palette_export_and_import() {
+        let dir = config::test_dir("share");
+        let path = dir.join("p.json");
+        let mut app = loaded();
+        app.export_palette(&path);
+        app.import_palette(&path);
+        assert_eq!(app.library.current().name, "Predeterminada (2)");
+        std::fs::write(&path, "[]").unwrap();
+        app.import_palette(&path);
+        assert!(matches!(app.status, Status::Error(_)));
+        assert_eq!(app.library.all().len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn textures_arrive_and_can_be_turned_off() {
         let ctx = egui::Context::default();
@@ -603,13 +919,18 @@ mod tests {
         let ctx = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
         let mut empty = loaded();
-        empty.state.families.clear();
+        empty.state.allowed.clear();
         empty.dirty = true;
         let failed = App {
             textures: Textures::Failed("sin conexión".to_owned()),
             ..loaded()
         };
-        for mut app in [App::default(), loaded(), empty, failed] {
+        let editor = App {
+            mode: Mode::Palettes,
+            warnings: vec!["aviso".to_owned()],
+            ..loaded()
+        };
+        for mut app in [App::default(), loaded(), empty, failed, editor] {
             for _ in 0..2 {
                 let mut out = ctx.run_ui(Default::default(), |ui| {
                     eframe::App::ui(&mut app, ui, &mut frame)

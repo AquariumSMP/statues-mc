@@ -69,13 +69,34 @@ pub const VERSIONS: &[McVersion] = &[
     version("26.4", 5136, 384),
 ];
 
-pub fn palette(v: &McVersion, families: &[Family], excluded: &[&str]) -> Vec<&'static BlockDef> {
+pub fn find(id: &str) -> Option<&'static BlockDef> {
+    BLOCKS.iter().find(|b| b.id == id)
+}
+
+/// Every block that exists in that version.
+pub fn available(v: &McVersion) -> Vec<&'static BlockDef> {
     BLOCKS
         .iter()
-        .filter(|b| {
-            b.since <= v.data_version && families.contains(&b.family) && !excluded.contains(&b.id)
-        })
+        .filter(|b| b.since <= v.data_version)
         .collect()
+}
+
+/// The allowed blocks that exist in that version.
+pub fn palette(v: &McVersion, allowed: &[&str]) -> Vec<&'static BlockDef> {
+    let mut pal = available(v);
+    pal.retain(|b| allowed.contains(&b.id));
+    pal
+}
+
+pub fn family_ids(family: Family) -> Vec<&'static str> {
+    let of_family = BLOCKS.iter().filter(|b| b.family == family);
+    of_family.map(|b| b.id).collect()
+}
+
+/// What a new palette allows: everything but the expensive blocks.
+pub fn default_allowed() -> Vec<&'static str> {
+    let cheap = BLOCKS.iter().filter(|b| b.family != Family::Expensive);
+    cheap.map(|b| b.id).collect()
 }
 
 /// Closest block by OKLab distance.
@@ -101,25 +122,18 @@ pub fn filler() -> &'static BlockDef {
 mod tests {
     use super::*;
 
-    const ALL: &[Family] = &[
-        Family::Wool,
-        Family::Concrete,
-        Family::Terracotta,
-        Family::Planks,
-        Family::Stone,
-        Family::Masonry,
-        Family::Other,
-        Family::Expensive,
-    ];
+    fn all() -> Vec<&'static str> {
+        BLOCKS.iter().map(|b| b.id).collect()
+    }
 
-    fn find(id: &str) -> &'static BlockDef {
-        BLOCKS.iter().find(|b| b.id == id).expect(id)
+    fn block(id: &str) -> &'static BlockDef {
+        find(id).expect(id)
     }
 
     #[test]
     fn every_version_palette_nonempty() {
         for v in VERSIONS {
-            assert!(!palette(v, ALL, &[]).is_empty(), "{}", v.name);
+            assert!(!palette(v, &all()).is_empty(), "{}", v.name);
         }
         assert_eq!(filler().id, "minecraft:cobblestone");
     }
@@ -140,22 +154,30 @@ mod tests {
     }
 
     #[test]
-    fn version_filter() {
-        let old = palette(&VERSIONS[0], ALL, &[]);
+    fn palette_follows_version_and_ids() {
+        let old = &VERSIONS[0];
         for id in ["minecraft:deepslate_tiles", "minecraft:smooth_stone"] {
-            assert!(old.iter().all(|b| b.id != id), "{id}");
-            find(id);
+            block(id);
+            assert!(available(old).iter().all(|b| b.id != id), "{id}");
+            assert!(palette(old, &[id]).is_empty(), "{id}");
         }
+        let pal = palette(old, &["minecraft:stone", "minecraft:tnt"]);
+        assert_eq!(pal.len(), 1);
+        assert_eq!(pal[0].id, "minecraft:stone");
+        assert!(find("minecraft:tnt").is_none());
+        assert!(!default_allowed().contains(&"minecraft:gold_block"));
     }
 
     #[test]
     fn exclusion_picks_next() {
         let v = &VERSIONS[0];
-        let white = find("minecraft:white_concrete");
+        let white = block("minecraft:white_concrete");
         let lab = to_oklab(white.rgb);
-        let first = nearest(lab, &palette(v, &[Family::Concrete], &[])).unwrap();
+        let mut allowed = family_ids(Family::Concrete);
+        let first = nearest(lab, &palette(v, &allowed)).unwrap();
         assert_eq!(first.id, white.id);
-        let next = nearest(lab, &palette(v, &[Family::Concrete], &[white.id])).unwrap();
+        allowed.retain(|&id| id != white.id);
+        let next = nearest(lab, &palette(v, &allowed)).unwrap();
         assert_ne!(next.id, white.id);
         assert_eq!(next.family, Family::Concrete);
     }
@@ -168,11 +190,16 @@ mod tests {
     #[test]
     fn concrete_colors_are_sane() {
         assert!(
-            find("minecraft:white_concrete")
+            block("minecraft:white_concrete")
                 .rgb
                 .iter()
                 .all(|&c| c > 190)
         );
-        assert!(find("minecraft:black_concrete").rgb.iter().all(|&c| c < 30));
+        assert!(
+            block("minecraft:black_concrete")
+                .rgb
+                .iter()
+                .all(|&c| c < 30)
+        );
     }
 }

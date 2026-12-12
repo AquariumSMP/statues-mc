@@ -1,5 +1,6 @@
 /// Skin color tweaks applied before block matching.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Adjust {
     /// -1..1, neutral 0.
     pub brightness: f32,

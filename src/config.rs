@@ -1,0 +1,187 @@
+//! What is kept between sessions: JSON files in the user's data folder. Whatever is read back is
+//! untrusted, and a file that cannot be understood is never written over.
+
+use std::fs::File;
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::blocks::find;
+use crate::color::Adjust;
+use crate::model::Options;
+
+pub const SETTINGS: &str = "settings.json";
+pub const PALETTES: &str = "palettes.json";
+const MAX_FILE: u64 = 1024 * 1024;
+const MAX_NAME: usize = 60;
+
+/// `None` when the system gives no folder for the user's data.
+pub fn dir() -> Option<PathBuf> {
+    eframe::storage_dir("statues-mc")
+}
+
+pub enum Loaded<T> {
+    Missing,
+    Ok(T),
+    /// Why, in Spanish. The file must be left as it is.
+    Corrupt(String),
+}
+
+pub fn load_from<T: DeserializeOwned>(path: &Path) -> Loaded<T> {
+    let mut bytes = Vec::new();
+    let read = File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Loaded::Missing,
+        Err(_) => Loaded::Corrupt("no se puede leer".to_owned()),
+        Ok(_) if bytes.len() as u64 > MAX_FILE => Loaded::Corrupt("es demasiado grande".to_owned()),
+        Ok(_) => match serde_json::from_slice(&bytes) {
+            Ok(value) => Loaded::Ok(value),
+            Err(_) => Loaded::Corrupt("su contenido no es válido".to_owned()),
+        },
+    }
+}
+
+/// Atomic: a failed save leaves the previous file.
+pub fn save_to<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    crate::export::write_atomic(path, &json)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Name of the Minecraft version; an unknown one means the latest.
+    pub version: String,
+    pub options: Options,
+    pub adjust: Adjust,
+    pub last_user: String,
+    /// Name of the active palette.
+    pub palette: String,
+    pub textures: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: String::new(),
+            options: Options::default(),
+            adjust: Adjust::default(),
+            last_user: String::new(),
+            palette: String::new(),
+            textures: true,
+        }
+    }
+}
+
+/// A named set of allowed blocks.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Palette {
+    pub name: String,
+    pub blocks: Vec<&'static str>,
+}
+
+/// A palette as written in a file.
+#[derive(Deserialize)]
+pub struct RawPalette {
+    name: String,
+    blocks: Vec<String>,
+}
+
+/// A usable palette name: trimmed, short and not empty.
+pub fn palette_name(name: &str) -> String {
+    let name: String = name.trim().chars().take(MAX_NAME).collect();
+    match name.trim() {
+        "" => "Paleta".to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+impl RawPalette {
+    /// The palette and how many of its ids are not blocks we know.
+    pub fn resolve(self) -> (Palette, usize) {
+        let mut blocks = Vec::new();
+        let mut unknown = 0;
+        for id in &self.blocks {
+            match find(id) {
+                Some(block) if blocks.contains(&block.id) => {}
+                Some(block) => blocks.push(block.id),
+                None => unknown += 1,
+            }
+        }
+        let palette = Palette {
+            name: palette_name(&self.name),
+            blocks,
+        };
+        (palette, unknown)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("statues-mc-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_round_trip() {
+        let dir = test_dir("config");
+        let path = dir.join("p.json");
+        assert!(matches!(load_from::<Settings>(&path), Loaded::Missing));
+        let palette = Palette {
+            name: "Mía".to_owned(),
+            blocks: vec!["minecraft:stone", "minecraft:tuff"],
+        };
+        save_to(&path, &palette).unwrap();
+        let Loaded::Ok(raw) = load_from::<RawPalette>(&path) else {
+            panic!("not loaded");
+        };
+        assert_eq!(raw.resolve(), (palette, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_ids_are_counted_and_dropped() {
+        let raw: RawPalette = serde_json::from_str(
+            r#"{"name":"  ","blocks":["minecraft:stone","minecraft:tnt","x","minecraft:stone"]}"#,
+        )
+        .unwrap();
+        let (palette, unknown) = raw.resolve();
+        assert_eq!(unknown, 2);
+        assert_eq!(palette.name, "Paleta");
+        assert_eq!(palette.blocks, ["minecraft:stone"]);
+        assert_eq!(palette_name(&"é".repeat(200)).chars().count(), MAX_NAME);
+    }
+
+    #[test]
+    fn bad_files_are_reported_as_corrupt() {
+        let dir = test_dir("corrupt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.json");
+        for bytes in [
+            &b"{"[..],
+            b"[1]",
+            br#"{"options":{"overlay":"Nueva"}}"#,
+            &vec![b' '; MAX_FILE as usize + 1],
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(matches!(load_from::<Settings>(&path), Loaded::Corrupt(_)));
+        }
+        // Missing fields are fine.
+        std::fs::write(&path, r#"{"options":{"scale":3}}"#).unwrap();
+        let Loaded::Ok(s) = load_from::<Settings>(&path) else {
+            panic!("not loaded");
+        };
+        assert_eq!((s.options.scale, s.textures), (3, true));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

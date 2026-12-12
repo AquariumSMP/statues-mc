@@ -64,7 +64,7 @@ pub fn quantize(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blocks::{Family, VERSIONS, palette};
+    use crate::blocks::{Family, VERSIONS, family_ids, palette};
 
     fn voxels(cells: Vec<Cell>) -> Voxels {
         Voxels {
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn fill_uses_cobblestone() {
-        let pal = palette(&VERSIONS[0], &[Family::Wool], &[]);
+        let pal = palette(&VERSIONS[0], &family_ids(Family::Wool));
         let v = voxels(vec![Cell::Air, Cell::Fill]);
         let g = quantize(&v, &Adjust::default(), &pal).unwrap();
         assert_eq!(g.size, v.size);
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn adjust_applies_before_matching() {
-        let pal = palette(&VERSIONS[0], &[Family::Concrete], &[]);
+        let pal = palette(&VERSIONS[0], &family_ids(Family::Concrete));
         let dark = Adjust {
             brightness: -1.0,
             ..Adjust::default()

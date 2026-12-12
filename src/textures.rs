@@ -83,7 +83,7 @@ pub fn all_names() -> BTreeSet<String> {
 
 /// `None` when the system gives no folder for the user's data.
 pub fn cache_dir() -> Option<PathBuf> {
-    eframe::storage_dir("statues-mc").map(|d| d.join("textures"))
+    crate::config::dir().map(|d| d.join("textures"))
 }
 
 /// The first frame of a block texture; `None` unless it is 16 wide and fully opaque.

@@ -3,12 +3,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::blocks::{Family, McVersion, VERSIONS, palette};
+use crate::blocks::{McVersion, VERSIONS, default_allowed, palette};
 use crate::color::Adjust;
 use crate::export::{Format, structure_limit};
 use crate::grid::{BlockGrid, EmptyPalette, quantize};
 use crate::materials::Line;
-use crate::model::{Interior, Options, Overlay, build};
+use crate::model::{Options, build};
 use crate::skin::Skin;
 
 #[derive(Clone)]
@@ -17,24 +17,18 @@ pub struct State {
     pub version: &'static McVersion,
     pub options: Options,
     pub adjust: Adjust,
-    pub families: Vec<Family>,
-    pub excluded: Vec<&'static str>,
+    /// Ids of the active palette.
+    pub allowed: Vec<&'static str>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        use Family::*;
         Self {
             skin: None,
             version: &VERSIONS[VERSIONS.len() - 1],
-            options: Options {
-                scale: 1,
-                overlay: Overlay::Relief,
-                interior: Interior::Hollow,
-            },
+            options: Options::default(),
             adjust: Adjust::default(),
-            families: vec![Wool, Concrete, Terracotta, Planks, Stone, Masonry, Other],
-            excluded: Vec::new(),
+            allowed: default_allowed(),
         }
     }
 }
@@ -42,7 +36,7 @@ impl Default for State {
 /// `None` until there is a skin.
 pub fn generate(s: &State) -> Option<Result<BlockGrid, EmptyPalette>> {
     let voxels = build(s.skin.as_ref()?, &s.options);
-    let pal = palette(s.version, &s.families, &s.excluded);
+    let pal = palette(s.version, &s.allowed);
     Some(quantize(&voxels, &s.adjust, &pal))
 }
 
@@ -125,6 +119,7 @@ pub fn export_error(e: &io::Error) -> String {
 mod tests {
     use super::*;
     use crate::export::{export, formats_for};
+    use crate::model::{Interior, Overlay};
     use crate::skin::{ArmModel, test_skin};
 
     fn loaded() -> State {
@@ -148,9 +143,7 @@ mod tests {
         assert_eq!(s.options.overlay, Overlay::Relief);
         assert_eq!(s.options.interior, Interior::Hollow);
         assert_eq!(s.adjust, Adjust::default());
-        assert_eq!(s.families.len(), 7);
-        assert!(!s.families.contains(&Family::Expensive));
-        assert!(s.excluded.is_empty());
+        assert_eq!(s.allowed, default_allowed());
     }
 
     #[test]
@@ -159,9 +152,9 @@ mod tests {
     }
 
     #[test]
-    fn all_families_off_is_empty_palette() {
+    fn nothing_allowed_is_empty_palette() {
         let s = State {
-            families: Vec::new(),
+            allowed: Vec::new(),
             ..loaded()
         };
         assert!(matches!(generate(&s), Some(Err(EmptyPalette))));
@@ -183,10 +176,10 @@ mod tests {
     }
 
     #[test]
-    fn excluded_block_is_not_used() {
+    fn block_outside_the_palette_is_not_used() {
         let mut s = loaded();
         let first = ids(&s)[0];
-        s.excluded.push(first);
+        s.allowed.retain(|&id| id != first);
         assert!(!ids(&s).contains(&first));
     }
 
