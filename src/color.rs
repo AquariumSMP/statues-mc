@@ -72,4 +72,28 @@ mod tests {
         let [r, g, b] = adjust([200, 40, 90], &a);
         assert!(r == g && g == b);
     }
+
+    #[test]
+    fn oklab_red() {
+        let lab = to_oklab([255, 0, 0]);
+        for (got, want) in lab.into_iter().zip([0.6280, 0.2249, 0.1258]) {
+            assert!((got - want).abs() < 0.001, "{lab:?}");
+        }
+    }
+
+    #[test]
+    fn brightness_and_contrast_direction() {
+        let rgb = [40, 128, 210];
+        let bright = Adjust {
+            brightness: 0.1,
+            ..Adjust::default()
+        };
+        assert!(adjust(rgb, &bright).iter().zip(rgb).all(|(&o, i)| o > i));
+        let flat = Adjust {
+            contrast: 0.5,
+            ..Adjust::default()
+        };
+        let [r, g, b] = adjust(rgb, &flat);
+        assert!(r > 40 && r < 128 && g.abs_diff(128) <= 1 && b < 210 && b > 128);
+    }
 }
