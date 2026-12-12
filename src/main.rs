@@ -7,6 +7,7 @@ mod color;
 mod grid;
 mod materials;
 mod model;
+mod mojang;
 mod skin;
 
 use eframe::egui;
