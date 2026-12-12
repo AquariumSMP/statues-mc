@@ -133,6 +133,7 @@ pub fn decode_skin(png: &[u8], arms: ArmModel) -> Result<Skin, SkinError> {
         pixel[3] = if pixel[3] >= 128 { 255 } else { 0 };
     }
     if height == 32 {
+        clear_opaque_hat_area(&mut img);
         mirror_limb(&mut img, Part::RightArm, Part::LeftArm, arms);
         mirror_limb(&mut img, Part::RightLeg, Part::LeftLeg, arms);
     }
@@ -147,6 +148,16 @@ pub fn decode_skin(png: &[u8], arms: ArmModel) -> Result<Skin, SkinError> {
         }
     }
     Ok(Skin { img, arms })
+}
+
+/// Old editors filled the unused hat area with a solid colour; like vanilla, treat it as no hat.
+fn clear_opaque_hat_area(img: &mut RgbaImage) {
+    let area = || (0..32).flat_map(|y| (32..64).map(move |x| (x, y)));
+    if area().all(|(x, y)| img.get_pixel(x, y)[3] == 255) {
+        for (x, y) in area() {
+            img.get_pixel_mut(x, y)[3] = 0;
+        }
+    }
 }
 
 /// Legacy skins only draw the right limbs: the left ones are their mirror image.
@@ -279,6 +290,26 @@ mod tests {
                 assert_eq!(skin.img.get_pixel(x, y).0[3], expected, "{part:?} {face:?}");
             }
         }
+    }
+
+    #[test]
+    fn legacy_opaque_hat_area_is_cleared() {
+        let skin = decode(&RgbaImage::from_pixel(64, 32, Rgba([0, 0, 0, 128])));
+        for face in Face::ALL {
+            let [x, y, w, h] = Part::Head.face_rect(Layer::Overlay, face, ArmModel::Classic);
+            assert_eq!(skin.img.get_pixel(x, y).0[3], 0);
+            assert_eq!(skin.img.get_pixel(x + w - 1, y + h - 1).0[3], 0);
+        }
+        // The right arm lies inside the cleared region but belongs to the base layer.
+        assert_eq!(skin.img.get_pixel(44, 20).0[3], 255);
+    }
+
+    #[test]
+    fn legacy_hat_with_any_transparency_is_kept() {
+        let mut img = RgbaImage::from_pixel(64, 32, Rgba([0, 0, 0, 255]));
+        img.put_pixel(63, 31, Rgba([0, 0, 0, 127]));
+        let skin = decode(&img);
+        assert_eq!(skin.img.get_pixel(40, 8).0[3], 255);
     }
 
     #[test]
