@@ -4,6 +4,7 @@
 mod blocks;
 mod blocks_data;
 mod color;
+mod model;
 mod skin;
 
 use eframe::egui;
