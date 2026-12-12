@@ -1,5 +1,7 @@
 //! Writing a block grid to the files Minecraft tools load.
 
+mod mcedit;
+mod sponge;
 mod structure;
 
 use std::fs::{self, OpenOptions};
@@ -34,13 +36,47 @@ pub fn formats_for(v: &McVersion) -> &'static [Format] {
 
 /// Writes the statue and returns the files created.
 pub fn export(g: &BlockGrid, v: &McVersion, f: Format, path: &Path) -> io::Result<Vec<PathBuf>> {
-    match f {
-        Format::Structure => structure::export(g, v, path),
-        Format::Litematic | Format::Sponge | Format::McEdit => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Este formato todavía no está disponible.",
-        )),
+    if !formats_for(v).contains(&f) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Este formato no sirve para Minecraft {}.", v.name),
+        ));
     }
+    let bytes = match f {
+        Format::Structure => return structure::export(g, v, path),
+        Format::Sponge => sponge::encode(g, v)?,
+        Format::McEdit => mcedit::encode(g, v)?,
+        Format::Litematic => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Este formato todavía no está disponible.",
+            ));
+        }
+    };
+    write_atomic(path, &bytes)?;
+    Ok(vec![path.to_path_buf()])
+}
+
+/// `[Width, Height, Length]` of a `.schem`/`.schematic`, once the grid is known to be sound.
+fn schematic_size(g: &BlockGrid) -> io::Result<[i16; 3]> {
+    let [x, y, z] = g.size.map(i16::try_from);
+    let (Ok(x), Ok(y), Ok(z)) = (x, y, z) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "La estatua es demasiado grande para este formato.",
+        ));
+    };
+    let volume = g
+        .size
+        .iter()
+        .try_fold(1usize, |acc, &n| acc.checked_mul(n as usize));
+    if volume != Some(g.cells.len()) || g.cells.iter().any(|&k| usize::from(k) > g.palette.len()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "La cuadrícula de bloques está dañada.",
+        ));
+    }
+    Ok([x, y, z])
 }
 
 /// Name and properties of a block as version `v` spells them.
@@ -204,11 +240,49 @@ mod tests {
     #[test]
     fn pending_formats_are_unsupported() {
         let d = dir("pending");
-        for f in [Format::Litematic, Format::Sponge, Format::McEdit] {
-            let e = export(&full(1), &VERSIONS[0], f, &d.join("a")).unwrap_err();
-            assert_eq!(e.kind(), io::ErrorKind::Unsupported);
+        let e = export(&full(1), &VERSIONS[0], Format::Litematic, &d.join("a")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(count(&d), 0);
+    }
+
+    #[test]
+    fn format_not_of_the_version_errs() {
+        let d = dir("wrong-format");
+        let new = VERSIONS.last().unwrap();
+        for (v, f) in [(&VERSIONS[0], Format::Sponge), (new, Format::McEdit)] {
+            let e = export(&full(1), v, f, &d.join("a")).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
         }
         assert_eq!(count(&d), 0);
+    }
+
+    #[test]
+    fn schematic_formats_are_written() {
+        let d = dir("schematics");
+        let new = VERSIONS.last().unwrap();
+        for (v, f, name) in [
+            (new, Format::Sponge, "a.schem"),
+            (&VERSIONS[0], Format::McEdit, "a.schematic"),
+        ] {
+            let path = d.join(name);
+            assert_eq!(export(&full(2), v, f, &path).unwrap(), [path.as_path()]);
+            let nbt = gunzip(&fs::read(&path).unwrap()).unwrap();
+            assert!(nbt.starts_with(b"\x0a\x00\x09Schematic"), "{name}");
+        }
+        assert_eq!(count(&d), 2);
+    }
+
+    #[test]
+    fn schematic_size_is_checked() {
+        let mut g = full(1);
+        g.size = [32768, 1, 1];
+        g.cells = vec![1; 32768];
+        let kind = |g: &BlockGrid| schematic_size(g).unwrap_err().kind();
+        assert_eq!(kind(&g), io::ErrorKind::InvalidInput);
+        g.size = [2, 1, 1];
+        assert_eq!(kind(&g), io::ErrorKind::InvalidData);
+        g.cells = vec![1, 2];
+        assert_eq!(kind(&g), io::ErrorKind::InvalidData);
     }
 
     #[test]
