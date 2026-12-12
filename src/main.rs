@@ -4,6 +4,7 @@
 mod blocks;
 mod blocks_data;
 mod color;
+mod export;
 mod grid;
 mod materials;
 mod model;
