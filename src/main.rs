@@ -4,6 +4,8 @@
 mod blocks;
 mod blocks_data;
 mod color;
+mod grid;
+mod materials;
 mod model;
 mod skin;
 
