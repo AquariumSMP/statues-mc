@@ -10,6 +10,7 @@ pub enum Family {
     Terracotta,
     Planks,
     Stone,
+    Masonry,
     Other,
     Expensive,
 }
@@ -106,6 +107,7 @@ mod tests {
         Family::Terracotta,
         Family::Planks,
         Family::Stone,
+        Family::Masonry,
         Family::Other,
         Family::Expensive,
     ];

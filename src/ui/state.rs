@@ -33,7 +33,7 @@ impl Default for State {
                 interior: Interior::Hollow,
             },
             adjust: Adjust::default(),
-            families: vec![Wool, Concrete, Terracotta, Planks, Stone, Other],
+            families: vec![Wool, Concrete, Terracotta, Planks, Stone, Masonry, Other],
             excluded: Vec::new(),
         }
     }
@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(s.options.overlay, Overlay::Relief);
         assert_eq!(s.options.interior, Interior::Hollow);
         assert_eq!(s.adjust, Adjust::default());
-        assert_eq!(s.families.len(), 6);
+        assert_eq!(s.families.len(), 7);
         assert!(!s.families.contains(&Family::Expensive));
         assert!(s.excluded.is_empty());
     }

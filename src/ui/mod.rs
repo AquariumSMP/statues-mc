@@ -19,12 +19,13 @@ use crate::skin::Skin;
 
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
-const FAMILIES: [(Family, &str); 7] = [
+const FAMILIES: [(Family, &str); 8] = [
     (Family::Wool, "Lana"),
     (Family::Concrete, "Hormigón"),
     (Family::Terracotta, "Terracota"),
     (Family::Planks, "Madera (tablones)"),
-    (Family::Stone, "Piedra"),
+    (Family::Stone, "Piedra y variantes"),
+    (Family::Masonry, "Ladrillos, areniscas y prismarina"),
     (Family::Other, "Otros"),
     (Family::Expensive, "Caros (minerales, netherita…)"),
 ];

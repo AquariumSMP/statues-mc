@@ -115,12 +115,32 @@ fn blocks() -> Vec<Block> {
         .into_iter()
         .zip(0..)
     {
-        out.push(old(variant, "Stone").legacy("prismarine", vec![("variant", variant)], 168, data));
+        out.push(old(variant, "Masonry").legacy(
+            "prismarine",
+            vec![("variant", variant)],
+            168,
+            data,
+        ));
     }
     for (variant, data) in ["dirt", "coarse_dirt"].into_iter().zip(0..) {
         let props = vec![("variant", variant), ("snowy", "false")];
         out.push(old(variant, "Other").legacy("dirt", props, 3, data));
     }
+
+    for (variant, data) in ["mossy", "cracked", "chiseled"].into_iter().zip(1..) {
+        let legacy = match variant {
+            "mossy" => "mossy_stonebrick",
+            "cracked" => "cracked_stonebrick",
+            _ => "chiseled_stonebrick",
+        };
+        out.push(old(&format!("{variant}_stone_bricks"), "Stone").legacy(
+            "stonebrick",
+            vec![("variant", legacy)],
+            98,
+            data,
+        ));
+    }
+    out.push(old("mossy_cobblestone", "Stone").legacy("mossy_cobblestone", vec![], 48, 0));
 
     // Blocks whose 1.12 form has data value 0.
     for (b, name, props, id) in [
@@ -131,29 +151,29 @@ fn blocks() -> Vec<Block> {
             vec![("variant", "stonebrick")],
             98,
         ),
-        (old("bricks", "Stone"), "brick_block", vec![], 45),
+        (old("bricks", "Masonry"), "brick_block", vec![], 45),
         (
-            old("sandstone", "Stone"),
+            old("sandstone", "Masonry"),
             "sandstone",
             vec![("type", "sandstone")],
             24,
         ),
         (
-            old("red_sandstone", "Stone"),
+            old("red_sandstone", "Masonry"),
             "red_sandstone",
             vec![("type", "red_sandstone")],
             179,
         ),
-        (old("netherrack", "Stone"), "netherrack", vec![], 87),
-        (old("end_stone", "Stone"), "end_stone", vec![], 121),
-        (old("nether_bricks", "Stone"), "nether_brick", vec![], 112),
+        (old("netherrack", "Other"), "netherrack", vec![], 87),
+        (old("end_stone", "Other"), "end_stone", vec![], 121),
+        (old("nether_bricks", "Masonry"), "nether_brick", vec![], 112),
         (
-            old("red_nether_bricks", "Stone"),
+            old("red_nether_bricks", "Masonry"),
             "red_nether_brick",
             vec![],
             215,
         ),
-        (old("purpur_block", "Stone"), "purpur_block", vec![], 201),
+        (old("purpur_block", "Masonry"), "purpur_block", vec![], 201),
         (old("obsidian", "Other"), "obsidian", vec![], 49),
         (
             old("snow_block", "Other").texture("snow"),
@@ -219,7 +239,26 @@ fn blocks() -> Vec<Block> {
         ),
         (2724, "Other", &["moss_block", "amethyst_block"]),
         (3105, "Planks", &["mangrove_planks"]),
-        (3105, "Stone", &["mud_bricks"]),
+        (3105, "Masonry", &["mud_bricks"]),
+        (
+            2566,
+            "Stone",
+            &[
+                "cracked_polished_blackstone_bricks",
+                "chiseled_polished_blackstone",
+            ],
+        ),
+        (
+            2724,
+            "Stone",
+            &[
+                "smooth_basalt",
+                "cracked_deepslate_bricks",
+                "cracked_deepslate_tiles",
+                "chiseled_deepslate",
+            ],
+        ),
+        (3953, "Stone", &["polished_tuff", "tuff_bricks"]),
         (3105, "Other", &["packed_mud"]),
         (3463, "Planks", &["cherry_planks", "bamboo_planks"]),
         (4189, "Planks", &["pale_oak_planks"]),
