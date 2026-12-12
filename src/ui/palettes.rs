@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Button, ComboBox, Rect, ScrollArea, TextureId, vec2};
 
-use crate::blocks::{BlockDef, Family, McVersion, default_allowed, family_ids};
+use crate::blocks::{BlockDef, Family, McVersion, available, default_allowed, family_ids};
 use crate::blocks_data::BLOCKS;
 use crate::config::{Palette, palette_name};
 use crate::textures::{Side, texture_name};
@@ -148,6 +148,39 @@ pub fn selector(ui: &mut egui::Ui, library: &Library, id: &str) -> Option<Comman
             });
     });
     command
+}
+
+/// Every block of the version with its icon; returns the one clicked.
+pub fn block_picker(
+    ui: &mut egui::Ui,
+    search: &mut String,
+    version: &McVersion,
+    atlas: Option<Atlas>,
+) -> Option<&'static str> {
+    ui.horizontal(|ui| {
+        let label = ui.label("Buscar:");
+        ui.add(egui::TextEdit::singleline(search).desired_width(180.0))
+            .labelled_by(label.id);
+    });
+    let wanted = search.trim().to_lowercase();
+    let mut chosen = None;
+    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for block in available(version) {
+                let name = display_name(block.id);
+                if !name.contains(&wanted) {
+                    continue;
+                }
+                let button = Button::new((icon(atlas, block, 24.0), name.as_str())).truncate();
+                let size = vec2(180.0, 30.0);
+                let response = ui.allocate_ui(size, |ui| ui.add(button.min_size(size)));
+                if response.inner.on_hover_text(&name).clicked() {
+                    chosen = Some(block.id);
+                }
+            }
+        });
+    });
+    chosen
 }
 
 #[derive(Default)]

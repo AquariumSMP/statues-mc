@@ -11,7 +11,7 @@ pub enum ArmModel {
     Slim,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Skin {
     /// Always 64x64, alpha either 0 or 255.
     pub img: RgbaImage,

@@ -63,6 +63,8 @@ pub struct Settings {
     /// Name of the active palette.
     pub palette: String,
     pub textures: bool,
+    /// `(from, to)` block ids, applied in order.
+    pub replacements: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -74,6 +76,7 @@ impl Default for Settings {
             last_user: String::new(),
             palette: String::new(),
             textures: true,
+            replacements: Vec::new(),
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The window: controls on the left, preview in the middle, materials below it.
 
+mod edit;
 mod palettes;
 mod state;
 mod viewer;
@@ -14,13 +15,14 @@ use crate::blocks::{VERSIONS, find};
 use crate::color::Adjust;
 use crate::config::{self, Loaded, PALETTES, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
-use crate::grid::BlockGrid;
+use crate::grid::{BlockGrid, Edits};
 use crate::materials::{Line, materials};
-use crate::model::{Interior, Overlay};
+use crate::model::{Interior, Options, Overlay};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
 
+use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
@@ -116,8 +118,19 @@ pub struct App {
     /// The settings as last written.
     saved: Option<Settings>,
     last_user: String,
-    /// Problems with the stored files, shown until closed.
+    /// Palette named in settings.json, kept there while palettes.json cannot be read.
+    stored_palette: String,
+    /// Problems to tell about, shown until closed.
     warnings: Vec<String>,
+    tool: Tool,
+    brush: Option<&'static str>,
+    choosing: Option<Choosing>,
+    /// Text typed in the block picker.
+    search: String,
+    /// Edits before each change, newest last.
+    history: Vec<Edits>,
+    /// What the painted cells refer to.
+    geometry: Option<(Option<Skin>, Options)>,
 }
 
 impl App {
@@ -160,6 +173,7 @@ impl App {
             palette
         });
         self.library = Library::new(palettes.collect(), &settings.palette);
+        self.stored_palette.clone_from(&settings.palette);
         if unknown > 0 {
             self.warnings.push(ignored(unknown));
         }
@@ -185,6 +199,14 @@ impl App {
             self.last_user = s.last_user;
         }
         self.flat = !s.textures;
+        for (from, to) in &s.replacements {
+            match (find(from), find(to)) {
+                (Some(from), Some(to)) => state.edits.replace(from.id, to.id),
+                _ => self.warnings.push(format!(
+                    "Reemplazo ignorado por un bloque desconocido: {from} → {to}"
+                )),
+            }
+        }
     }
 
     fn settings(&self) -> Settings {
@@ -193,8 +215,20 @@ impl App {
             options: self.state.options,
             adjust: self.state.adjust,
             last_user: self.last_user.clone(),
-            palette: self.library.current().name.clone(),
+            // With the palettes unreadable, the one on screen is only a stand-in.
+            palette: if self.keep_palettes {
+                self.stored_palette.clone()
+            } else {
+                self.library.current().name.clone()
+            },
             textures: !self.flat,
+            replacements: self
+                .state
+                .edits
+                .replace
+                .iter()
+                .map(|&(from, to)| (from.to_owned(), to.to_owned()))
+                .collect(),
         }
     }
 
@@ -390,6 +424,7 @@ impl App {
             return;
         }
         self.adjusting = false;
+        self.check_edits();
         self.grid = generate(&self.state).and_then(Result::ok);
         let grid = self.grid.as_ref();
         self.faces = grid.map(viewer::visible_faces).unwrap_or_default();
@@ -484,6 +519,9 @@ impl App {
         if let Some(command) = command {
             self.run(command, frame);
         }
+
+        ui.separator();
+        self.edit_controls(ui);
 
         ui.separator();
         self.texture_controls(ui);
@@ -606,7 +644,8 @@ impl App {
         }
     }
 
-    fn materials_panel(&self, ui: &mut egui::Ui) {
+    fn materials_panel(&mut self, ui: &mut egui::Ui) {
+        let mut replace = None;
         ui.horizontal(|ui| {
             let total: u32 = self.lines.iter().map(|l| l.count).sum();
             ui.strong(format!(
@@ -621,7 +660,7 @@ impl App {
         });
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             egui::Grid::new("materials").striped(true).show(ui, |ui| {
-                for title in ["Bloque", "Total", "Stacks + resto"] {
+                for title in ["Bloque", "Total", "Stacks + resto", ""] {
                     ui.strong(title);
                 }
                 ui.end_row();
@@ -634,10 +673,16 @@ impl App {
                     });
                     ui.label(line.count.to_string());
                     ui.label(format!("{} + {}", line.stacks, line.rest));
+                    if ui.small_button("Cambiar por…").clicked() {
+                        replace = Some(line.block);
+                    }
                     ui.end_row();
                 }
             });
         });
+        if let Some(block) = replace {
+            self.open_picker(Choosing::Replace(block));
+        }
     }
 
     fn status_line(&mut self, ui: &mut egui::Ui) {
@@ -712,6 +757,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_download();
         self.poll_textures(ui.ctx());
+        // Text fields have their own undo, and a dialog holds the statue still.
+        let free = self.pending.is_none() && self.choosing.is_none();
+        if free
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
+        {
+            self.undo();
+        }
         Panel::top("user").show(ui, |ui| self.username_bar(ui));
         Panel::bottom("status").show(ui, |ui| self.status_line(ui));
         Panel::left("controls").default_size(280.0).show(ui, |ui| {
@@ -733,8 +786,11 @@ impl eframe::App for App {
                     .show(ui, |ui| self.materials_panel(ui));
                 egui::CentralPanel::default().show(ui, |ui| {
                     let mut camera = self.camera;
-                    viewer::show(ui, &self.faces, &mut camera, self.atlas());
+                    let pick = viewer::show(ui, &self.faces, &mut camera, self.atlas());
                     self.camera = camera;
+                    if let Some(pick) = pick {
+                        self.picked(pick);
+                    }
                 });
             }
             Mode::Palettes => {
@@ -753,6 +809,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.picker(ui.ctx());
         self.confirm(ui.ctx());
         // Changed after the statue was generated: draw another frame to apply it.
         if self.dirty {
@@ -840,6 +897,85 @@ mod tests {
         assert_eq!(again.library, app.library);
         assert_eq!(again.state.allowed, ["minecraft:stone"]);
         assert_eq!(again.username, "Notch");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn ids(app: &App) -> Vec<&'static str> {
+        let grid = app.grid.as_ref().unwrap();
+        grid.palette.iter().map(|b| b.id).collect()
+    }
+
+    #[test]
+    fn painting_replacing_and_undo() {
+        let mut app = loaded();
+        let original = app.lines.iter().map(|l| l.count).sum::<u32>();
+        let face = app.faces[0];
+        app.tool = Tool::Brush;
+        app.brush = Some("minecraft:bricks");
+        app.picked(viewer::Pick {
+            cell: face.cell,
+            block: face.block,
+            secondary: false,
+        });
+        app.regenerate();
+        assert!(ids(&app).contains(&"minecraft:bricks"));
+        assert_eq!(app.lines.iter().map(|l| l.count).sum::<u32>(), original);
+        app.undo();
+        app.regenerate();
+        assert!(!ids(&app).contains(&"minecraft:bricks"));
+        assert!(app.history.is_empty());
+
+        // A new scale discards the paint and says so.
+        app.picked(viewer::Pick {
+            cell: face.cell,
+            block: face.block,
+            secondary: false,
+        });
+        app.state.options.scale = 2;
+        app.dirty = true;
+        app.regenerate();
+        assert!(app.state.edits.paint.is_empty() && app.history.is_empty());
+        assert_eq!(app.warnings, ["Se descartaron 1 bloques pintados"]);
+
+        for i in 0..150 {
+            let mut edits = app.state.edits.clone();
+            edits.paint([i, 0, 0], "minecraft:bricks");
+            app.edit(edits);
+        }
+        assert_eq!(app.history.len(), 100);
+    }
+
+    #[test]
+    fn replacements_are_saved_and_follow_the_version() {
+        let dir = config::test_dir("replace");
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = r#"{"replacements":[["minecraft:stone","minecraft:tuff"],["x","y"]]}"#;
+        std::fs::write(dir.join(SETTINGS), settings).unwrap();
+        let mut app = stored(&dir);
+        assert_eq!(app.warnings.len(), 1);
+        app.save_settings();
+        assert_eq!(
+            stored(&dir).state.edits.replace,
+            [("minecraft:stone", "minecraft:tuff")]
+        );
+        app.state.version = &VERSIONS[0];
+        app.dirty = true;
+        app.regenerate();
+        assert!(app.state.edits.replace.is_empty());
+        assert!(app.warnings[1].contains("1.12.2"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_palettes_keep_the_saved_name() {
+        let dir = config::test_dir("name");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(SETTINGS), r#"{"palette":"Mía"}"#).unwrap();
+        std::fs::write(dir.join(PALETTES), "roto").unwrap();
+        let mut app = stored(&dir);
+        app.state.options.scale = 2;
+        app.save_settings();
+        assert_eq!(stored(&dir).settings().palette, "Mía");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

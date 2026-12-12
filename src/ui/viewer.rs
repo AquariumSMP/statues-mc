@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use eframe::egui::epaint::Vertex;
-use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, TextureId};
+use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, TextureId};
 
 use crate::grid::BlockGrid;
 use crate::textures::{Side, WHITE, texture_name};
@@ -147,45 +147,94 @@ fn draw_order(faces: &[Face], cam: &Camera) -> Vec<usize> {
     order.into_iter().map(|(_, i)| i).collect()
 }
 
+/// A block face that was clicked.
+pub struct Pick {
+    pub cell: [u32; 3],
+    pub block: &'static str,
+    /// Clicked with the secondary button.
+    pub secondary: bool,
+}
+
+/// Where the statue lands on screen; drawing and picking must agree.
+struct Projection {
+    cam: Camera,
+    origin: [f32; 3],
+    center: Pos2,
+    scale: f32,
+}
+
+impl Projection {
+    fn new(faces: &[Face], cam: &Camera, rect: Rect) -> Self {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for f in faces {
+            for i in 0..3 {
+                lo[i] = lo[i].min(f.center[i]);
+                hi[i] = hi[i].max(f.center[i]);
+            }
+        }
+        let middle = std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0);
+        // Fitting the bounding sphere keeps the size steady while rotating.
+        let diameter = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt();
+        Self {
+            cam: *cam,
+            origin: project(middle, cam),
+            center: rect.center(),
+            scale: rect.width().min(rect.height()) / diameter.max(1.0) * cam.zoom,
+        }
+    }
+
+    fn screen(&self, p: [f32; 3]) -> Pos2 {
+        let q = project(p, &self.cam);
+        self.center + self.scale * egui::vec2(q[0] - self.origin[0], q[1] - self.origin[1])
+    }
+
+    /// The corners of a face, in the order of the texture's (0,0), (1,0), (1,1), (0,1).
+    fn corners(&self, f: &Face) -> [Pos2; 4] {
+        let [right, down] = UV_AXES[usize::from(f.dir) % 6];
+        CORNERS.map(|(u, v)| {
+            self.screen(std::array::from_fn(|i| {
+                f.center[i] + (u - 0.5) * right[i] + (v - 0.5) * down[i]
+            }))
+        })
+    }
+}
+
+const CORNERS: [(f32, f32); 4] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+
+/// The nearest face under `pos`: the drawing order, backwards.
+fn pick(faces: &[Face], order: &[usize], view: &Projection, pos: Pos2) -> Option<usize> {
+    order.iter().rev().copied().find(|&i| {
+        let c = view.corners(&faces[i]);
+        // Inside a convex quad, the point is on the same side of all four edges.
+        let side = |k: usize| {
+            let (edge, to) = (c[(k + 1) % 4] - c[k], pos - c[k]);
+            edge.x * to.y - edge.y * to.x
+        };
+        (0..4).all(|k| side(k) >= 0.0) || (0..4).all(|k| side(k) <= 0.0)
+    })
+}
+
 fn tessellate(
     faces: &[Face],
-    cam: &Camera,
-    rect: Rect,
+    order: &[usize],
+    view: &Projection,
     atlas: Option<Atlas>,
     pixels_per_point: f32,
 ) -> Mesh {
-    let mut lo = [f32::MAX; 3];
-    let mut hi = [f32::MIN; 3];
-    for f in faces {
-        for i in 0..3 {
-            lo[i] = lo[i].min(f.center[i]);
-            hi[i] = hi[i].max(f.center[i]);
-        }
-    }
-    let middle = std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0);
-    // Fitting the bounding sphere keeps the size steady while rotating.
-    let diameter = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt();
-    let scale = rect.width().min(rect.height()) / diameter.max(1.0) * cam.zoom;
-    let origin = project(middle, cam);
-    let screen = |p: [f32; 3]| {
-        let q = project(p, cam);
-        rect.center() + scale * egui::vec2(q[0] - origin[0], q[1] - origin[1])
-    };
-
-    let textured = atlas.filter(|_| scale * pixels_per_point >= MIN_TEXTURED_PX);
+    let textured = atlas.filter(|_| view.scale * pixels_per_point >= MIN_TEXTURED_PX);
     let white = atlas
         .and_then(|(_, uv)| uv.get(WHITE))
         .map_or(egui::epaint::WHITE_UV, |r| r.center());
     let mut found: HashMap<(&str, Side), Option<Rect>> = HashMap::new();
 
-    let order = draw_order(faces, cam);
     let mut mesh = Mesh::default();
     if let Some((texture, _)) = atlas {
         mesh.texture_id = texture;
     }
     mesh.reserve_vertices(order.len() * 4);
     mesh.reserve_triangles(order.len() * 2);
-    for f in order.into_iter().map(|i| &faces[i]) {
+    for f in order.iter().map(|&i| &faces[i]) {
         let dir = usize::from(f.dir) % 6;
         let tile = textured.and_then(|(_, uv)| {
             let side = match dir {
@@ -200,14 +249,11 @@ fn tessellate(
         let rgb = if tile.is_some() { [255; 3] } else { f.rgb };
         let [r, g, b] = rgb.map(|c| (f32::from(c) * SHADE[dir]) as u8);
         let color = Color32::from_rgb(r, g, b);
-        let [right, down] = UV_AXES[dir];
         let first = mesh.vertices.len() as u32;
-        for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            let corner =
-                std::array::from_fn(|i| f.center[i] + (u - 0.5) * right[i] + (v - 0.5) * down[i]);
+        for (pos, (u, v)) in view.corners(f).into_iter().zip(CORNERS) {
             let uv = tile.map_or(white, |r| r.min + egui::vec2(u, v) * r.size());
             mesh.vertices.push(Vertex {
-                pos: screen(corner),
+                pos,
                 uv: Pos2::new(uv.x, uv.y),
                 color,
             });
@@ -219,8 +265,13 @@ fn tessellate(
 }
 
 // shortcut: projects and sorts on the CPU; move to the GPU if scale 8 drags slowly.
-pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera, atlas: Option<Atlas>) {
-    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+pub fn show(
+    ui: &mut egui::Ui,
+    faces: &[Face],
+    cam: &mut Camera,
+    atlas: Option<Atlas>,
+) -> Option<Pick> {
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
 
     let drag = response.drag_delta();
     cam.yaw -= drag.x * 0.01;
@@ -239,16 +290,35 @@ pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera, atlas: Option<A
     let ppp = ui.ctx().pixels_per_point();
     let texture = atlas.map(|(id, _)| id);
     let key = egui::IdSalt::new((faces, view, area, texture, ppp.to_bits()));
-    let cached = ui.data(|d| d.get_temp::<(egui::IdSalt, Arc<Mesh>)>(response.id));
-    let mesh = match cached {
-        Some((old, mesh)) if old == key => mesh,
+    type Cached = Arc<(Mesh, Vec<usize>)>;
+    let cached = ui.data(|d| d.get_temp::<(egui::IdSalt, Cached)>(response.id));
+    let projection = Projection::new(faces, cam, rect);
+    let drawn = match cached {
+        Some((old, drawn)) if old == key => drawn,
         _ => {
-            let mesh = Arc::new(tessellate(faces, cam, rect, atlas, ppp));
-            ui.data_mut(|d| d.insert_temp(response.id, (key, mesh.clone())));
-            mesh
+            let order = draw_order(faces, cam);
+            let mesh = tessellate(faces, &order, &projection, atlas, ppp);
+            let drawn = Arc::new((mesh, order));
+            ui.data_mut(|d| d.insert_temp(response.id, (key, drawn.clone())));
+            drawn
         }
     };
-    ui.painter_at(rect).add(Shape::Mesh(mesh));
+    let painter = ui.painter_at(rect);
+    painter.add(Shape::mesh(drawn.0.clone()));
+
+    let pointer = response.hover_pos().filter(|_| !response.dragged())?;
+    let face = &faces[pick(faces, &drawn.1, &projection, pointer)?];
+    let outline = projection.corners(face).to_vec();
+    painter.add(Shape::closed_line(
+        outline,
+        Stroke::new(2.0, Color32::YELLOW),
+    ));
+    let secondary = response.secondary_clicked();
+    (response.clicked() || secondary).then_some(Pick {
+        cell: face.cell,
+        block: face.block,
+        secondary,
+    })
 }
 
 #[cfg(test)]
@@ -342,7 +412,9 @@ mod tests {
         let one = visible_faces(&grid([1; 3], vec![1]));
         let two = visible_faces(&grid([2, 1, 1], vec![1, 1]));
         for (faces, quads) in [(&[][..], 0), (&one, 2), (&one, 2), (&two, 4)] {
-            let mut out = ctx.run_ui(Default::default(), |ui| show(ui, faces, &mut cam, None));
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                show(ui, faces, &mut cam, None);
+            });
             let vertices: usize = out
                 .shapes
                 .iter()
@@ -370,7 +442,21 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 200.0));
         let cam = Camera { zoom, ..*cam };
         let face = [faces[usize::from(dir)]];
-        tessellate(&face, &cam, rect, Some((TextureId::User(1), &uv)), 1.0)
+        let view = Projection::new(&face, &cam, rect);
+        let order = draw_order(&face, &cam);
+        tessellate(&face, &order, &view, Some((TextureId::User(1), &uv)), 1.0)
+    }
+
+    #[test]
+    fn picking_a_cube() {
+        let faces = visible_faces(&grid([1; 3], vec![1]));
+        let cam = Camera::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 200.0));
+        let view = Projection::new(&faces, &cam, rect);
+        let order = draw_order(&faces, &cam);
+        let hit = pick(&faces, &order, &view, rect.center()).map(|i| faces[i].dir);
+        assert!(matches!(hit, Some(2 | 4)), "{hit:?}");
+        assert_eq!(pick(&faces, &order, &view, Pos2::new(1.0, 1.0)), None);
     }
 
     #[test]
