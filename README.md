@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Logo de statues-mc" width="160"></p>
+
 # statues-mc
 
 Aplicación de escritorio para Linux y Windows. Escribes el nombre de un jugador de Minecraft (Java Edition) y genera una estatua de su skin, incluida la segunda capa, con bloques que se consiguen en survival. La ves en 3D, consultas los materiales y la exportas para construirla.

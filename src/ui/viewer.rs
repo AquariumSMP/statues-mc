@@ -1,11 +1,17 @@
 //! Orthographic CPU preview of a `BlockGrid`, seen from outside: x east, y up, z south.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Mesh, Rect, Sense, Shape};
+use eframe::egui::epaint::Vertex;
+use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Sense, Shape, TextureId};
 
 use crate::grid::BlockGrid;
+use crate::textures::{Side, WHITE, texture_name};
+
+/// The block atlas and where each texture is in it.
+pub type Atlas<'a> = (TextureId, &'a HashMap<String, Rect>);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Face {
@@ -13,6 +19,8 @@ pub struct Face {
     /// 0..6: +x, -x, +y, -y, +z, -z.
     pub dir: u8,
     pub rgb: [u8; 3],
+    pub cell: [u32; 3],
+    pub block: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,11 +53,22 @@ const NORMALS: [[i32; 3]; 6] = [
     [0, 0, -1],
 ];
 const SHADE: [f32; 6] = [0.7, 0.7, 1.0, 0.5, 0.85, 0.85];
+/// For each `Face::dir`, the world directions of the texture's u (right) and v (down).
+const UV_AXES: [[[f32; 3]; 2]; 6] = [
+    [[0.0, 0.0, -1.0], [0.0, -1.0, 0.0]],
+    [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+    [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+    [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+    [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+];
+/// Smaller blocks are drawn flat: without mipmaps their texture would only be noise.
+const MIN_TEXTURED_PX: f32 = 4.0;
 
 impl Hash for Face {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.center.map(f32::to_bits).hash(state);
-        (self.dir, self.rgb).hash(state);
+        (self.dir, self.rgb, self.block).hash(state);
     }
 }
 
@@ -83,6 +102,8 @@ pub fn visible_faces(g: &BlockGrid) -> Vec<Face> {
                         }),
                         dir: dir as u8,
                         rgb: block.rgb,
+                        cell: [x, y, z].map(|v| v as u32),
+                        block: block.id,
                     });
                 }
             }
@@ -126,7 +147,13 @@ fn draw_order(faces: &[Face], cam: &Camera) -> Vec<usize> {
     order.into_iter().map(|(_, i)| i).collect()
 }
 
-fn tessellate(faces: &[Face], cam: &Camera, rect: Rect) -> Mesh {
+fn tessellate(
+    faces: &[Face],
+    cam: &Camera,
+    rect: Rect,
+    atlas: Option<Atlas>,
+    pixels_per_point: f32,
+) -> Mesh {
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
     for f in faces {
@@ -145,21 +172,45 @@ fn tessellate(faces: &[Face], cam: &Camera, rect: Rect) -> Mesh {
         rect.center() + scale * egui::vec2(q[0] - origin[0], q[1] - origin[1])
     };
 
+    let textured = atlas.filter(|_| scale * pixels_per_point >= MIN_TEXTURED_PX);
+    let white = atlas
+        .and_then(|(_, uv)| uv.get(WHITE))
+        .map_or(egui::epaint::WHITE_UV, |r| r.center());
+    let mut found: HashMap<(&str, Side), Option<Rect>> = HashMap::new();
+
     let order = draw_order(faces, cam);
     let mut mesh = Mesh::default();
+    if let Some((texture, _)) = atlas {
+        mesh.texture_id = texture;
+    }
     mesh.reserve_vertices(order.len() * 4);
     mesh.reserve_triangles(order.len() * 2);
     for f in order.into_iter().map(|i| &faces[i]) {
         let dir = usize::from(f.dir) % 6;
-        let [r, g, b] = f.rgb.map(|c| (f32::from(c) * SHADE[dir]) as u8);
+        let tile = textured.and_then(|(_, uv)| {
+            let side = match dir {
+                2 => Side::Top,
+                3 => Side::Bottom,
+                _ => Side::Side,
+            };
+            *found
+                .entry((f.block, side))
+                .or_insert_with(|| uv.get(&texture_name(f.block, side)).copied())
+        });
+        let rgb = if tile.is_some() { [255; 3] } else { f.rgb };
+        let [r, g, b] = rgb.map(|c| (f32::from(c) * SHADE[dir]) as u8);
         let color = Color32::from_rgb(r, g, b);
-        let axis = dir / 2;
+        let [right, down] = UV_AXES[dir];
         let first = mesh.vertices.len() as u32;
-        for (u, v) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-            let mut corner = f.center;
-            corner[(axis + 1) % 3] += u;
-            corner[(axis + 2) % 3] += v;
-            mesh.colored_vertex(screen(corner), color);
+        for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let corner =
+                std::array::from_fn(|i| f.center[i] + (u - 0.5) * right[i] + (v - 0.5) * down[i]);
+            let uv = tile.map_or(white, |r| r.min + egui::vec2(u, v) * r.size());
+            mesh.vertices.push(Vertex {
+                pos: screen(corner),
+                uv: Pos2::new(uv.x, uv.y),
+                color,
+            });
         }
         mesh.add_triangle(first, first + 1, first + 2);
         mesh.add_triangle(first, first + 2, first + 3);
@@ -168,7 +219,7 @@ fn tessellate(faces: &[Face], cam: &Camera, rect: Rect) -> Mesh {
 }
 
 // shortcut: projects and sorts on the CPU; move to the GPU if scale 8 drags slowly.
-pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera) {
+pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera, atlas: Option<Atlas>) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
 
     let drag = response.drag_delta();
@@ -185,12 +236,14 @@ pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera) {
 
     let view = [cam.yaw, cam.pitch, cam.zoom].map(f32::to_bits);
     let area = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits);
-    let key = egui::IdSalt::new((faces, view, area));
+    let ppp = ui.ctx().pixels_per_point();
+    let texture = atlas.map(|(id, _)| id);
+    let key = egui::IdSalt::new((faces, view, area, texture, ppp.to_bits()));
     let cached = ui.data(|d| d.get_temp::<(egui::IdSalt, Arc<Mesh>)>(response.id));
     let mesh = match cached {
         Some((old, mesh)) if old == key => mesh,
         _ => {
-            let mesh = Arc::new(tessellate(faces, cam, rect));
+            let mesh = Arc::new(tessellate(faces, cam, rect, atlas, ppp));
             ui.data_mut(|d| d.insert_temp(response.id, (key, mesh.clone())));
             mesh
         }
@@ -216,6 +269,8 @@ mod tests {
             center,
             dir,
             rgb: [0; 3],
+            cell: [0; 3],
+            block: filler().id,
         }
     }
 
@@ -287,7 +342,7 @@ mod tests {
         let one = visible_faces(&grid([1; 3], vec![1]));
         let two = visible_faces(&grid([2, 1, 1], vec![1, 1]));
         for (faces, quads) in [(&[][..], 0), (&one, 2), (&one, 2), (&two, 4)] {
-            let mut out = ctx.run_ui(Default::default(), |ui| show(ui, faces, &mut cam));
+            let mut out = ctx.run_ui(Default::default(), |ui| show(ui, faces, &mut cam, None));
             let vertices: usize = out
                 .shapes
                 .iter()
@@ -299,5 +354,61 @@ mod tests {
             out.textures_delta.clear();
             assert_eq!(vertices, quads * 4);
         }
+    }
+
+    /// A single face of a one-block statue, textured with the whole atlas.
+    fn textured(dir: u8, cam: &Camera, zoom: f32) -> Mesh {
+        let faces = visible_faces(&grid([1; 3], vec![1]));
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        let uv = HashMap::from([
+            ("cobblestone".to_owned(), whole),
+            (
+                WHITE.to_owned(),
+                Rect::from_min_max(Pos2::new(0.5, 0.5), Pos2::new(0.5, 0.5)),
+            ),
+        ]);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 200.0));
+        let cam = Camera { zoom, ..*cam };
+        let face = [faces[usize::from(dir)]];
+        tessellate(&face, &cam, rect, Some((TextureId::User(1), &uv)), 1.0)
+    }
+
+    #[test]
+    fn textures_are_not_mirrored() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for (dir, yaw, pitch) in [
+            (0, FRAC_PI_2, 0.0),
+            (1, -FRAC_PI_2, 0.0),
+            (2, 0.0, 0.35),
+            (3, 0.0, -0.35),
+            (4, 0.0, 0.0),
+            (5, PI, 0.0),
+        ] {
+            let cam = Camera {
+                yaw,
+                pitch,
+                zoom: 1.0,
+            };
+            let mesh = textured(dir, &cam, 1.0);
+            assert_eq!(mesh.vertices.len(), 4, "{dir}");
+            for a in &mesh.vertices {
+                for b in &mesh.vertices {
+                    if a.uv.x < b.uv.x {
+                        assert!(a.pos.x < b.pos.x, "u of {dir}");
+                    }
+                    if a.uv.y < b.uv.y {
+                        assert!(a.pos.y < b.pos.y, "v of {dir}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_blocks_are_flat() {
+        // At zoom 0.001 the block is far below 4 pixels.
+        let mesh = textured(4, &Camera::default(), 0.001);
+        assert!(mesh.vertices.iter().all(|v| v.uv == Pos2::new(0.5, 0.5)));
+        assert_ne!(mesh.vertices[0].color, Color32::from_gray(216));
     }
 }

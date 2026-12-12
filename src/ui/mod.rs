@@ -3,10 +3,11 @@
 mod state;
 mod viewer;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use eframe::egui::{self, Color32, ComboBox, Panel, ScrollArea, Slider};
+use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, TextureHandle};
 
 use crate::blocks::{Family, VERSIONS, palette};
 use crate::color::Adjust;
@@ -16,6 +17,7 @@ use crate::materials::{Line, materials};
 use crate::model::{Interior, Overlay};
 use crate::mojang::{FetchError, fetch_skin};
 use crate::skin::Skin;
+use crate::textures;
 
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
@@ -59,6 +61,26 @@ struct Download {
 }
 
 #[derive(Default)]
+enum Textures {
+    /// Never asked for: flat colors.
+    #[default]
+    Off,
+    Loading(Receiver<Result<textures::Atlas, String>>),
+    Ready(TextureHandle, HashMap<String, Rect>),
+    Failed(String),
+}
+
+/// Reads the cache, downloading it first if there is none.
+fn cached_atlas(dir: &std::path::Path) -> Result<textures::Atlas, String> {
+    if textures::load_cached(dir).is_none() {
+        textures::download(dir).map_err(|e| e.to_string())?;
+    }
+    textures::load_cached(dir)
+        .map(|tiles| textures::build_atlas(&tiles))
+        .ok_or_else(|| textures::TextureError::Disk.to_string())
+}
+
+#[derive(Default)]
 pub struct App {
     state: State,
     username: String,
@@ -70,6 +92,9 @@ pub struct App {
     faces: Vec<viewer::Face>,
     lines: Vec<Line>,
     camera: viewer::Camera,
+    textures: Textures,
+    /// The user turned the textures off.
+    flat: bool,
     /// The inputs changed since the last generation.
     dirty: bool,
     /// A slider is being dragged and its value is not applied yet.
@@ -79,6 +104,71 @@ pub struct App {
 }
 
 impl App {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let mut app = Self::default();
+        app.load_textures(ctx);
+        app
+    }
+
+    fn load_textures(&mut self, ctx: &egui::Context) {
+        let Some(dir) = textures::cache_dir() else {
+            self.textures = Textures::Failed("no hay carpeta donde guardarlas".to_owned());
+            return;
+        };
+        let (send, result) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            // Fails only if the window is already gone.
+            let _ = send.send(cached_atlas(&dir));
+            ctx.request_repaint();
+        });
+        self.textures = Textures::Loading(result);
+    }
+
+    fn poll_textures(&mut self, ctx: &egui::Context) {
+        let Textures::Loading(result) = &self.textures else {
+            return;
+        };
+        self.textures = match result.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok(atlas)) => {
+                let options = egui::TextureOptions::NEAREST;
+                let handle = ctx.load_texture("blocks", atlas.image, options);
+                Textures::Ready(handle, atlas.uv)
+            }
+            Ok(Err(e)) => Textures::Failed(e),
+            Err(TryRecvError::Disconnected) => Textures::Failed("la descarga falló".to_owned()),
+        };
+    }
+
+    fn atlas(&self) -> Option<viewer::Atlas<'_>> {
+        match &self.textures {
+            Textures::Ready(handle, uv) if !self.flat => Some((handle.id(), uv)),
+            _ => None,
+        }
+    }
+
+    fn texture_controls(&mut self, ui: &mut egui::Ui) {
+        let mut on = !self.flat;
+        ui.checkbox(&mut on, "Texturas");
+        self.flat = !on;
+        match &self.textures {
+            Textures::Loading(_) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Texturas: descargando…");
+                });
+            }
+            Textures::Failed(e) => {
+                warn(ui, &format!("Texturas: colores planos ({e})"));
+                if ui.button("Reintentar").clicked() {
+                    self.load_textures(ui.ctx());
+                }
+            }
+            Textures::Off | Textures::Ready(..) => {}
+        }
+    }
+
     fn start_download(&mut self, ctx: &egui::Context) {
         let name = self.username.trim().to_owned();
         let (send, result) = channel();
@@ -236,6 +326,9 @@ impl App {
         for r in sliders {
             self.slider_change(r.changed(), r.dragged(), r.drag_stopped());
         }
+
+        ui.separator();
+        self.texture_controls(ui);
 
         ui.separator();
         if self.state.skin.is_some() && self.grid.is_none() && !self.dirty {
@@ -413,6 +506,7 @@ fn choice<T: Copy + PartialEq>(
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_download();
+        self.poll_textures(ui.ctx());
         Panel::top("user").show(ui, |ui| self.username_bar(ui));
         Panel::bottom("status").show(ui, |ui| self.status_line(ui));
         Panel::left("controls").default_size(280.0).show(ui, |ui| {
@@ -430,8 +524,11 @@ impl eframe::App for App {
             .default_size(200.0)
             .min_size(80.0)
             .show(ui, |ui| self.materials_panel(ui));
-        egui::CentralPanel::default()
-            .show(ui, |ui| viewer::show(ui, &self.faces, &mut self.camera));
+        egui::CentralPanel::default().show(ui, |ui| {
+            let mut camera = self.camera;
+            viewer::show(ui, &self.faces, &mut camera, self.atlas());
+            self.camera = camera;
+        });
         self.confirm(ui.ctx());
     }
 }
@@ -486,13 +583,33 @@ mod tests {
     }
 
     #[test]
+    fn textures_arrive_and_can_be_turned_off() {
+        let ctx = egui::Context::default();
+        let mut app = loaded();
+        let (send, result) = channel();
+        app.textures = Textures::Loading(result);
+        app.poll_textures(&ctx);
+        assert!(app.atlas().is_none());
+        send.send(Ok(textures::build_atlas(&HashMap::new())))
+            .unwrap();
+        app.poll_textures(&ctx);
+        assert!(app.atlas().is_some());
+        app.flat = true;
+        assert!(app.atlas().is_none());
+    }
+
+    #[test]
     fn window_draws_with_and_without_statue() {
         let ctx = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
         let mut empty = loaded();
         empty.state.families.clear();
         empty.dirty = true;
-        for mut app in [App::default(), loaded(), empty] {
+        let failed = App {
+            textures: Textures::Failed("sin conexión".to_owned()),
+            ..loaded()
+        };
+        for mut app in [App::default(), loaded(), empty, failed] {
             for _ in 0..2 {
                 let mut out = ctx.run_ui(Default::default(), |ui| {
                     eframe::App::ui(&mut app, ui, &mut frame)
