@@ -333,6 +333,11 @@ mod tests {
         for bytes in [&b""[..], b"not a png", &valid[..valid.len() / 2]] {
             let result = decode_skin(bytes, ArmModel::Classic);
             assert!(matches!(result, Err(SkinError::Decode(_))));
+            // Shown to the user: the decoder's English text stays out of it.
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "No se pudo leer la skin: no es un PNG válido"
+            );
         }
     }
 

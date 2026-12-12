@@ -71,6 +71,8 @@ pub struct App {
     camera: viewer::Camera,
     /// The inputs changed since the last generation.
     dirty: bool,
+    /// A slider is being dragged and its value is not applied yet.
+    adjusting: bool,
     status: Status,
     pending: Option<Pending>,
 }
@@ -115,10 +117,17 @@ impl App {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
+        self.adjusting = false;
         self.grid = generate(&self.state).and_then(Result::ok);
         let grid = self.grid.as_ref();
         self.faces = grid.map(viewer::visible_faces).unwrap_or_default();
         self.lines = grid.map(materials).unwrap_or_default();
+    }
+
+    /// Generating takes long enough at scale 8 that a drag only applies when released.
+    fn slider_change(&mut self, changed: bool, dragged: bool, stopped: bool) {
+        self.adjusting |= changed && dragged;
+        self.dirty |= (changed && !dragged) || (stopped && self.adjusting);
     }
 
     fn username_bar(&mut self, ui: &mut egui::Ui) {
@@ -159,11 +168,11 @@ impl App {
             });
         changed |= s.version.data_version != before;
 
-        changed |= ui
-            .add(Slider::new(&mut s.options.scale, 1..=8).text("Escala"))
-            .changed();
+        let mut sliders = vec![ui.add(Slider::new(&mut s.options.scale, 1..=8).text("Escala"))];
         let height = 32 * u32::from(s.options.scale);
-        let height = self.grid.as_ref().map_or(height, |g| g.size[1]);
+        // The statue on screen is stale while the slider moves.
+        let grid = self.grid.as_ref().filter(|_| !self.adjusting);
+        let height = grid.map_or(height, |g| g.size[1]);
         ui.label(format!("Altura: {height} bloques"));
         if height > s.version.height {
             warn(
@@ -180,15 +189,9 @@ impl App {
 
         ui.separator();
         let a = &mut s.adjust;
-        changed |= ui
-            .add(Slider::new(&mut a.brightness, -1.0..=1.0).text("Brillo"))
-            .changed();
-        changed |= ui
-            .add(Slider::new(&mut a.contrast, 0.0..=2.0).text("Contraste"))
-            .changed();
-        changed |= ui
-            .add(Slider::new(&mut a.saturation, 0.0..=2.0).text("Saturación"))
-            .changed();
+        sliders.push(ui.add(Slider::new(&mut a.brightness, -1.0..=1.0).text("Brillo")));
+        sliders.push(ui.add(Slider::new(&mut a.contrast, 0.0..=2.0).text("Contraste")));
+        sliders.push(ui.add(Slider::new(&mut a.saturation, 0.0..=2.0).text("Saturación")));
         if ui.button("Restablecer").clicked() {
             *a = Adjust::default();
             changed = true;
@@ -229,6 +232,9 @@ impl App {
                 }
             });
         self.dirty |= changed;
+        for r in sliders {
+            self.slider_change(r.changed(), r.dragged(), r.drag_stopped());
+        }
 
         ui.separator();
         if self.state.skin.is_some() && self.grid.is_none() && !self.dirty {
@@ -238,7 +244,8 @@ impl App {
             );
         }
         let mut wanted = None;
-        ui.add_enabled_ui(self.grid.is_some() && !self.dirty, |ui| {
+        let current = !self.dirty && !self.adjusting;
+        ui.add_enabled_ui(self.grid.is_some() && current, |ui| {
             ui.menu_button("Exportar…", |ui| {
                 for &format in formats_for(self.state.version) {
                     let name = match format {
@@ -457,6 +464,22 @@ mod tests {
         assert!(matches!(&app.status, Status::Error(e) if e.contains("jugador")));
         assert!(app.state.skin.is_some() && app.grid.is_some());
         assert_eq!(app.faces.len(), faces);
+    }
+
+    #[test]
+    fn slider_drag_regenerates_only_on_release() {
+        let mut app = loaded();
+        app.slider_change(true, true, false);
+        assert!(app.adjusting && !app.dirty);
+        app.slider_change(false, true, false);
+        assert!(app.adjusting && !app.dirty);
+        app.slider_change(false, false, true);
+        assert!(app.dirty);
+        app.regenerate();
+        assert!(!app.adjusting && !app.dirty);
+        // Typed or keyboard changes apply at once.
+        app.slider_change(true, false, false);
+        assert!(app.dirty);
     }
 
     #[test]

@@ -111,7 +111,8 @@ pub(crate) fn gzip_nbt<T: Serialize>(value: &T, root_name: Option<&str>) -> io::
     if let Some(name) = root_name {
         opts = opts.root_name(name);
     }
-    let nbt = fastnbt::to_bytes_with_opts(value, opts).map_err(io::Error::other)?;
+    let nbt = fastnbt::to_bytes_with_opts(value, opts)
+        .map_err(|_| io::Error::other("No se pudieron codificar los datos."))?;
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
     gz.write_all(&nbt)?;
     gz.finish()

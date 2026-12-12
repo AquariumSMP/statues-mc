@@ -112,8 +112,11 @@ pub fn export_error(e: &io::Error) -> String {
         NotFound => "la carpeta no existe".to_owned(),
         StorageFull => "no queda espacio en el disco".to_owned(),
         ReadOnlyFilesystem => "el disco es de solo lectura".to_owned(),
-        // Our own messages are already Spanish; anything else keeps the system's text.
-        _ => e.to_string(),
+        IsADirectory => "ya hay una carpeta con ese nombre".to_owned(),
+        InvalidFilename => "el nombre de archivo no es válido o es demasiado largo".to_owned(),
+        // A payload means the message is ours, in Spanish; the system's own text is English.
+        _ if e.get_ref().is_some() => e.to_string(),
+        _ => "error del sistema al escribir el archivo".to_owned(),
     };
     format!("No se pudo exportar: {detail}")
 }
@@ -241,6 +244,23 @@ mod tests {
         );
         let e = io::Error::other("detalle");
         assert_eq!(export_error(&e), "No se pudo exportar: detalle");
+
+        use io::ErrorKind::*;
+        for (kind, detail) in [
+            (IsADirectory, "ya hay una carpeta con ese nombre"),
+            (
+                InvalidFilename,
+                "el nombre de archivo no es válido o es demasiado largo",
+            ),
+            (AlreadyExists, "error del sistema al escribir el archivo"),
+            // What an OS error outside every named kind looks like.
+            (Other, "error del sistema al escribir el archivo"),
+        ] {
+            assert_eq!(
+                export_error(&io::Error::from(kind)),
+                format!("No se pudo exportar: {detail}")
+            );
+        }
     }
 
     #[test]
