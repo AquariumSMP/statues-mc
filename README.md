@@ -8,7 +8,9 @@ Solo sirve para Java Edition. Necesita conexión a internet para descargar la sk
 
 **Windows.** El `.exe` sale del artefacto `statues-mc-Windows` de la pestaña Actions del repositorio en GitHub (hace falta haber iniciado sesión). También puedes compilarlo en Windows: instala Rust con [rustup](https://rustup.rs) (incluye o te pide las herramientas de compilación de C++ de Visual Studio) y sigue "Compilar".
 
-**Linux.** Descarga el artefacto `statues-mc-Linux` y dale permiso de ejecución (`chmod +x statues-mc`), o compílalo.
+**Linux.** Descarga el artefacto `statues-mc-Linux` y dale permiso de ejecución (`chmod +x statues-mc`), o compílalo. El binario del CI puede no arrancar en distribuciones con una glibc más antigua que la del servidor de compilación; en ese caso compílalo en tu equipo.
+
+Los artefactos de Actions caducan a los 90 días; pasado ese plazo hay que volver a lanzar el workflow o compilar.
 
 ### Compilar
 
@@ -74,7 +76,7 @@ Después:
 
 ### Bloque de estructura
 
-Hace falta ser operador o estar en creativo con trucos. Copia el `.nbt` a esta carpeta del mundo (créala si no existe):
+Hace falta estar en modo creativo y ser operador con nivel de permisos 2 o más (en un solo jugador, con los trucos activados). Un operador en modo survival no puede abrir el bloque. Copia el `.nbt` a esta carpeta del mundo (créala si no existe):
 
 | Versión | Carpeta |
 |---|---|

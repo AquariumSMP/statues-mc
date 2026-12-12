@@ -25,6 +25,7 @@ jobs:
           persist-credentials: false
       # No system packages: the Linux libraries are loaded at run time, only a C compiler is needed.
       - name: Rust
+        shell: bash
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
