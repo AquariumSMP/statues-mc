@@ -1,5 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![allow(dead_code)]
 
 mod blocks;
 mod blocks_data;
@@ -14,16 +13,18 @@ mod ui;
 
 use eframe::egui;
 
-struct App;
-
-impl eframe::App for App {
-    fn ui(&mut self, _ui: &mut egui::Ui, _frame: &mut eframe::Frame) {}
-}
-
 fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1100.0, 720.0])
+            .with_min_inner_size([640.0, 440.0]),
+        // Smooths the edges of the 3D preview.
+        multisampling: 4,
+        ..Default::default()
+    };
     eframe::run_native(
         "statues-mc",
-        eframe::NativeOptions::default(),
-        Box::new(|_cc| Ok(Box::new(App))),
+        options,
+        Box::new(|_cc| Ok(Box::<ui::App>::default())),
     )
 }

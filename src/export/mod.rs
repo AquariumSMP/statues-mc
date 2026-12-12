@@ -5,6 +5,8 @@ mod mcedit;
 mod sponge;
 mod structure;
 
+pub use structure::limit as structure_limit;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +27,17 @@ pub enum Format {
 
 /// Last DataVersion that writes blocks by their pre-flattening names (1.12.2).
 const LAST_LEGACY: u32 = 1343;
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Litematic => "litematic",
+            Format::Sponge => "schem",
+            Format::McEdit => "schematic",
+            Format::Structure => "nbt",
+        }
+    }
+}
 
 pub fn formats_for(v: &McVersion) -> &'static [Format] {
     use Format::*;

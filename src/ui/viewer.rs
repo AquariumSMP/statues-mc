@@ -175,7 +175,11 @@ pub fn show(ui: &mut egui::Ui, faces: &[Face], cam: &mut Camera) {
     cam.yaw -= drag.x * 0.01;
     cam.pitch = (cam.pitch + drag.y * 0.01).clamp(-1.5, 1.5);
     if response.hovered() {
-        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+        // The scroll is taken, so that nothing around the preview scrolls with it.
+        let (scroll, pinch) = ui.input_mut(|i| {
+            let scroll = std::mem::take(&mut i.smooth_scroll_delta).y;
+            (scroll, i.zoom_delta())
+        });
         cam.zoom = (cam.zoom * pinch * (scroll * 0.002).exp()).clamp(0.2, 20.0);
     }
 

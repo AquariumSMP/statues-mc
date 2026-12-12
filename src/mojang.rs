@@ -24,8 +24,10 @@ pub enum FetchError {
     NoCustomSkin,
     #[error("Mojang ha limitado las peticiones: espera un momento y vuelve a intentarlo")]
     RateLimited,
-    #[error("Error de red al contactar con Mojang: {0}")]
-    Network(String),
+    #[error("Mojang no responde: tiempo de espera agotado")]
+    Timeout,
+    #[error("No se pudo conectar con Mojang: comprueba tu conexión")]
+    Network,
     #[error("Respuesta no válida de Mojang: {0}")]
     BadResponse(String),
 }
@@ -61,14 +63,19 @@ pub fn fetch_skin(username: &str) -> Result<Skin, FetchError> {
 }
 
 fn get(agent: &Agent, url: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
-    let network = |e: ureq::Error| match e {
-        ureq::Error::BodyExceedsLimit(_) => bad("respuesta demasiado grande"),
-        e => FetchError::Network(e.to_string()),
-    };
-    let mut response = agent.get(url).call().map_err(network)?;
+    let mut response = agent.get(url).call().map_err(transport_error)?;
     check_status(response.status().as_u16())?;
     let body = response.body_mut().with_config().limit(limit);
-    body.read_to_vec().map_err(network)
+    body.read_to_vec().map_err(transport_error)
+}
+
+/// ureq's own text is English, so only the kind of failure is kept.
+fn transport_error(e: ureq::Error) -> FetchError {
+    match e {
+        ureq::Error::BodyExceedsLimit(_) => bad("respuesta demasiado grande"),
+        ureq::Error::Timeout(_) => FetchError::Timeout,
+        _ => FetchError::Network,
+    }
 }
 
 fn bad(detail: &str) -> FetchError {
@@ -220,6 +227,25 @@ mod tests {
                 check_status(status),
                 Err(FetchError::BadResponse(_))
             ));
+        }
+    }
+
+    #[test]
+    fn network_failures_are_short_spanish() {
+        let timeout = transport_error(ureq::Error::Timeout(ureq::Timeout::Global));
+        assert_eq!(
+            timeout.to_string(),
+            "Mojang no responde: tiempo de espera agotado"
+        );
+        for e in [
+            ureq::Error::HostNotFound,
+            ureq::Error::ConnectionFailed,
+            ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into()),
+        ] {
+            assert_eq!(
+                transport_error(e).to_string(),
+                "No se pudo conectar con Mojang: comprueba tu conexión"
+            );
         }
     }
 

@@ -127,9 +127,14 @@ pub(super) fn decode(bytes: &[u8]) -> io::Result<BlockGrid> {
     })
 }
 
+/// Longest side a structure block of version `v` can load.
+pub fn limit(v: &McVersion) -> u32 {
+    if v.data_version < WIDE_SINCE { 32 } else { 48 }
+}
+
 /// Writes `path`, or numbered pieces and their positions if a structure block cannot hold it.
 pub(super) fn export(g: &BlockGrid, v: &McVersion, path: &Path) -> io::Result<Vec<PathBuf>> {
-    let limit = if v.data_version < WIDE_SINCE { 32 } else { 48 };
+    let limit = limit(v);
     if g.size.iter().all(|&n| n <= limit) {
         write_atomic(path, &encode(g, v)?)?;
         return Ok(vec![path.to_path_buf()]);
