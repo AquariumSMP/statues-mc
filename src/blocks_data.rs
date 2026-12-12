@@ -1060,7 +1060,7 @@ pub const BLOCKS: &[BlockDef] = &[
     },
     BlockDef {
         id: "minecraft:smooth_stone",
-        since: 1519,
+        since: 1952,
         legacy: None,
         rgb: [160, 160, 160],
         family: Family::Stone,

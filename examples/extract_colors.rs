@@ -195,7 +195,7 @@ fn blocks() -> Vec<Block> {
     }
 
     for (since, family, ids) in [
-        (1519, "Stone", &["smooth_stone"][..]),
+        (1952, "Stone", &["smooth_stone"][..]),
         (2230, "Other", &["honeycomb_block"]),
         (2566, "Planks", &["crimson_planks", "warped_planks"]),
         (
