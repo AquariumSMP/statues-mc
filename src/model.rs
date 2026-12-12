@@ -107,15 +107,11 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
         }
     }
 
-    let empty = |p: [usize; 3]| (0..3).any(|i| p[i] >= size[i]) || grid[index(p)].is_none();
+    // Corners count too: it keeps the cells that join relief blocks to the statue face to face.
     let exposed = |p: [usize; 3]| {
-        (0..3).any(|axis| {
-            [-1, 1].into_iter().any(|step| {
-                let mut n = p;
-                n[axis] = n[axis].wrapping_add_signed(step);
-                empty(n)
-            })
-        })
+        let near = |i: usize| p[i] - 1..=p[i] + 1;
+        (0..3).any(|i| p[i] == 0 || p[i] + 1 == size[i])
+            || near(1).any(|y| near(2).any(|z| near(0).any(|x| grid[index([x, y, z])].is_none())))
     };
     let trimmed: [usize; 3] = std::array::from_fn(|i| hi[i] - lo[i]);
     let cells = positions(trimmed)
@@ -228,21 +224,15 @@ mod tests {
         Cell::Skin(face_color(part, layer, face))
     }
 
-    fn occupied_neighbours(v: &Voxels, x: u32, y: u32, z: u32) -> usize {
-        let p = [x, y, z];
-        let mut count = 0;
-        for axis in 0..3 {
-            for step in [-1, 1] {
-                let mut n = p;
-                if let Some(c) = p[axis].checked_add_signed(step)
-                    && c < v.size[axis]
-                {
-                    n[axis] = c;
-                    count += usize::from(at(v, n[0], n[1], n[2]) != Cell::Air);
-                }
-            }
-        }
-        count
+    /// Whether all 26 cells around this one exist and are not air.
+    fn enclosed(v: &Voxels, x: u32, y: u32, z: u32) -> bool {
+        let near = |c: u32, axis: usize| c > 0 && c + 1 < v.size[axis];
+        near(x, 0)
+            && near(y, 1)
+            && near(z, 2)
+            && (y - 1..=y + 1).all(|ny| {
+                (z - 1..=z + 1).all(|nz| (x - 1..=x + 1).all(|nx| at(v, nx, ny, nz) != Cell::Air))
+            })
     }
 
     #[test]
@@ -357,7 +347,7 @@ mod tests {
             for y in 0..sy {
                 for z in 0..sz {
                     for x in 0..sx {
-                        let enclosed = occupied_neighbours(&solid, x, y, z) == 6;
+                        let enclosed = enclosed(&solid, x, y, z);
                         let (h, s) = (at(&hollow, x, y, z), at(&solid, x, y, z));
                         match s {
                             Cell::Air => assert_eq!(h, Cell::Air),
@@ -366,6 +356,57 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Number of groups of non-air cells joined face to face.
+    fn components(v: &Voxels) -> usize {
+        let size = v.size.map(|d| d as usize);
+        let index = |[x, y, z]: [usize; 3]| (y * size[2] + z) * size[0] + x;
+        let mut unseen: Vec<bool> = v.cells.iter().map(|c| *c != Cell::Air).collect();
+        let mut count = 0;
+        for start in positions(size) {
+            if !std::mem::take(&mut unseen[index(start)]) {
+                continue;
+            }
+            count += 1;
+            let mut stack = vec![start];
+            while let Some(p) = stack.pop() {
+                for axis in 0..3 {
+                    for step in [-1, 1] {
+                        let mut n = p;
+                        n[axis] = n[axis].wrapping_add_signed(step);
+                        if n[axis] < size[axis] && std::mem::take(&mut unseen[index(n)]) {
+                            stack.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn relief_is_one_face_connected_piece() {
+        let full = test_skin(ArmModel::Classic);
+        let mut single = full.clone();
+        for part in Part::ALL {
+            for face in Face::ALL {
+                let [x, y, w, h] = part.face_rect(Layer::Overlay, face, single.arms);
+                for py in y..y + h {
+                    for px in x..x + w {
+                        single.img.put_pixel(px, py, Rgba([0, 0, 0, 0]));
+                    }
+                }
+            }
+        }
+        let [x, y, ..] = Part::Head.face_rect(Layer::Overlay, Face::Front, single.arms);
+        single.img.put_pixel(x + 3, y + 3, Rgba([1, 2, 3, 255]));
+        for (name, skin) in [("full", &full), ("single pixel", &single)] {
+            for s in [1, 3] {
+                let v = model(skin, s, Overlay::Relief, Interior::Hollow);
+                assert_eq!(components(&v), 1, "{name} overlay, scale {s}");
             }
         }
     }
