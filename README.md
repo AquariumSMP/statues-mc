@@ -45,6 +45,40 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
 4. Debajo está la lista de materiales, con el total y los stacks. **Copiar** la pone en el portapapeles.
 5. **Exportar…** y elige el formato.
 
+Lo que ves (vista 3D, materiales, capas y archivo exportado) es siempre la misma estatua.
+
+## Texturas
+
+La primera vez, el programa descarga el `client.jar` de la última versión desde los servidores de Mojang y guarda solo las texturas de los bloques que usa. No se distribuye ninguna textura con el programa. Sin conexión se ven colores planos y el botón **Reintentar** vuelve a probar. La casilla **Texturas** las desactiva.
+
+## Paletas
+
+En **Paletas** eliges los bloques con sus iconos: uno a uno, por familia ("Todo", "Nada", "Solo esta familia") o filtrando con el buscador y pulsando "Solo estos". Puedes guardar varias paletas con nombre, duplicarlas, borrarlas e importarlas o exportarlas como JSON. Los bloques que no existen en la versión elegida salen desactivados.
+
+## Reemplazar y pintar
+
+- **Reemplazar** cambia un bloque por otro en toda la estatua: botón "Cambiar por…" en los materiales, o clic derecho sobre un bloque en la vista 3D. Los reemplazos activos aparecen en el panel izquierdo, con "Quitar".
+- **Pintar**: elige la herramienta **Pincel** y un bloque, y haz clic en la vista 3D. Arrastrar sigue girando. **Deshacer** (o Ctrl+Z) revierte los últimos cambios y **Borrar pintura** quita todos los bloques pintados.
+
+La pintura **no se guarda al cerrar** el programa, y se descarta (con aviso) si cambias de skin, escala, 2ª capa o interior. Los reemplazos sí se guardan. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se descartan.
+
+## Construir por capas
+
+En **Construir** se ve una capa cada vez, de abajo arriba, vista desde arriba con el norte hacia arriba (la estatua mira al sur). La capa de debajo aparece pequeña y tenue. Las líneas gruesas marcan cada 8 bloques. Al pasar el ratón salen las coordenadas `x y z` contando desde la esquina de abajo, oeste y norte de la estatua (la misma que usan los archivos exportados) y el nombre del bloque.
+
+A la derecha están los materiales de la capa y la casilla **Hecha**. En la vista 3D, "Mostrar solo hasta la capa actual" enseña cómo debe quedar lo construido hasta ahí. Se cambia de capa con los botones "Abajo" y "Arriba", el control deslizante o las flechas del teclado.
+
+El progreso va unido a la estatua exacta: si cambias un bloque, la escala o la skin, empieza de cero, y vuelve al recuperar la estatua anterior. Si pintaste bloques, exporta antes de cerrar.
+
+## Dónde se guardan los datos
+
+| Sistema | Carpeta |
+|---|---|
+| Linux | `~/.local/share/statues-mc/` |
+| Windows | `%APPDATA%\statues-mc\data\` |
+
+Contiene `settings.json` (ajustes, último usuario y reemplazos), `palettes.json`, `progress.json` y `textures/`. Si un archivo está dañado, el programa avisa y no lo sobrescribe.
+
 La estatua mira al sur.
 
 ## Abrir los archivos en el juego

@@ -14,6 +14,7 @@ use crate::model::Options;
 
 pub const SETTINGS: &str = "settings.json";
 pub const PALETTES: &str = "palettes.json";
+pub const PROGRESS: &str = "progress.json";
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_NAME: usize = 60;
 

@@ -12,9 +12,20 @@ pub struct Line {
 
 /// One line per block, most used first.
 pub fn materials(g: &BlockGrid) -> Vec<Line> {
+    count(g, &g.cells)
+}
+
+/// The same for one layer, counted from the bottom.
+pub fn materials_layer(g: &BlockGrid, y: u32) -> Vec<Line> {
+    let area = g.size[0] as usize * g.size[2] as usize;
+    let cells = g.cells.chunks(area.max(1)).nth(y as usize);
+    count(g, cells.unwrap_or_default())
+}
+
+fn count(g: &BlockGrid, cells: &[u16]) -> Vec<Line> {
     // Slot 0 counts air.
     let mut counts = vec![0u32; g.palette.len() + 1];
-    for &k in &g.cells {
+    for &k in cells {
         if let Some(n) = counts.get_mut(usize::from(k)) {
             *n += 1;
         }
@@ -57,6 +68,15 @@ mod tests {
             (l.block, l.count, l.stacks, l.rest),
             ("minecraft:cobblestone", 130, 2, 2)
         );
+    }
+
+    #[test]
+    fn layers_add_up_to_the_total() {
+        let mut g = grid(vec![0, 1, 1, 1, 1, 0]);
+        g.size = [2, 3, 1];
+        let layer = |y| materials_layer(&g, y).iter().map(|l| l.count).sum::<u32>();
+        assert_eq!([layer(0), layer(1), layer(2), layer(3)], [1, 2, 1, 0]);
+        assert_eq!(materials(&g)[0].count, 4);
     }
 
     #[test]

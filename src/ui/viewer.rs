@@ -72,8 +72,10 @@ impl Hash for Face {
     }
 }
 
-pub fn visible_faces(g: &BlockGrid) -> Vec<Face> {
+/// The faces that can be seen. With `max_y`, the layers above it are not there yet.
+pub fn visible_faces(g: &BlockGrid, max_y: Option<u32>) -> Vec<Face> {
     let [sx, sy, sz] = g.size.map(|v| v as i32);
+    let sy = max_y.map_or(sy, |y| sy.min(y as i32 + 1));
     let cell = |[x, y, z]: [i32; 3]| {
         let inside = (0..sx).contains(&x) && (0..sy).contains(&y) && (0..sz).contains(&z);
         if !inside {
@@ -346,7 +348,7 @@ mod tests {
 
     #[test]
     fn single_block_6_faces() {
-        let faces = visible_faces(&grid([1; 3], vec![1]));
+        let faces = visible_faces(&grid([1; 3], vec![1]), None);
         assert_eq!(faces.len(), 6);
         for (i, f) in faces.iter().enumerate() {
             assert_eq!(f.dir, i as u8);
@@ -360,13 +362,23 @@ mod tests {
     #[test]
     fn two_adjacent_10_faces() {
         for size in [[2, 1, 1], [1, 2, 1], [1, 1, 2]] {
-            assert_eq!(visible_faces(&grid(size, vec![1, 1])).len(), 10);
+            assert_eq!(visible_faces(&grid(size, vec![1, 1]), None).len(), 10);
         }
     }
 
     #[test]
+    fn cut_layers_get_a_lid() {
+        let tower = grid([1, 3, 1], vec![1, 1, 1]);
+        let faces = visible_faces(&tower, Some(1));
+        assert_eq!(faces.len(), 10);
+        let top = faces.iter().filter(|f| f.dir == 2).map(|f| f.center[1]);
+        assert_eq!(top.collect::<Vec<_>>(), [2.0]);
+        assert_eq!(visible_faces(&tower, Some(9)).len(), 14);
+    }
+
+    #[test]
     fn faces_follow_grid_order() {
-        let faces = visible_faces(&grid([2, 2, 2], vec![0, 0, 0, 0, 0, 0, 0, 1]));
+        let faces = visible_faces(&grid([2, 2, 2], vec![0, 0, 0, 0, 0, 0, 0, 1]), None);
         assert_eq!(faces[4].center, [1.5, 1.5, 2.0]);
     }
 
@@ -409,8 +421,8 @@ mod tests {
     fn show_handles_empty_and_changing_faces() {
         let ctx = egui::Context::default();
         let mut cam = Camera::default();
-        let one = visible_faces(&grid([1; 3], vec![1]));
-        let two = visible_faces(&grid([2, 1, 1], vec![1, 1]));
+        let one = visible_faces(&grid([1; 3], vec![1]), None);
+        let two = visible_faces(&grid([2, 1, 1], vec![1, 1]), None);
         for (faces, quads) in [(&[][..], 0), (&one, 2), (&one, 2), (&two, 4)] {
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 show(ui, faces, &mut cam, None);
@@ -430,7 +442,7 @@ mod tests {
 
     /// A single face of a one-block statue, textured with the whole atlas.
     fn textured(dir: u8, cam: &Camera, zoom: f32) -> Mesh {
-        let faces = visible_faces(&grid([1; 3], vec![1]));
+        let faces = visible_faces(&grid([1; 3], vec![1]), None);
         let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         let uv = HashMap::from([
             ("cobblestone".to_owned(), whole),
@@ -449,7 +461,7 @@ mod tests {
 
     #[test]
     fn picking_a_cube() {
-        let faces = visible_faces(&grid([1; 3], vec![1]));
+        let faces = visible_faces(&grid([1; 3], vec![1]), None);
         let cam = Camera::default();
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 200.0));
         let view = Projection::new(&faces, &cam, rect);

@@ -155,7 +155,7 @@ impl App {
                         if ui.small_button("Quitar").clicked() {
                             removed = Some(i);
                         }
-                        ui.label(format!("{} → {}", display_name(from), display_name(to)));
+                        ui.label(format!("{} » {}", display_name(from), display_name(to)));
                     });
                 }
             });

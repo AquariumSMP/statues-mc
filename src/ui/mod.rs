@@ -1,5 +1,6 @@
 //! The window: controls on the left, preview in the middle, materials below it.
 
+mod build;
 mod edit;
 mod palettes;
 mod state;
@@ -13,15 +14,16 @@ use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, Tex
 
 use crate::blocks::{VERSIONS, find};
 use crate::color::Adjust;
-use crate::config::{self, Loaded, PALETTES, RawPalette, SETTINGS, Settings};
+use crate::config::{self, Loaded, PALETTES, PROGRESS, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
-use crate::grid::{BlockGrid, Edits};
+use crate::grid::{BlockGrid, Edits, grid_key};
 use crate::materials::{Line, materials};
 use crate::model::{Interior, Options, Overlay};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
 
+use build::{Guide, Progress};
 use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
@@ -47,6 +49,7 @@ enum Mode {
     #[default]
     View,
     Palettes,
+    Build,
 }
 
 /// Something that waits for the user to accept it.
@@ -131,6 +134,11 @@ pub struct App {
     history: Vec<Edits>,
     /// What the painted cells refer to.
     geometry: Option<(Option<Skin>, Options)>,
+    guide: Guide,
+    /// `grid_key` of `grid`.
+    key: String,
+    progress: Progress,
+    keep_progress: bool,
 }
 
 impl App {
@@ -177,6 +185,14 @@ impl App {
         if unknown > 0 {
             self.warnings.push(ignored(unknown));
         }
+        match config::load_from::<Progress>(&dir.join(PROGRESS)) {
+            Loaded::Missing => {}
+            Loaded::Ok(progress) => self.progress = progress,
+            Loaded::Corrupt(why) => {
+                self.keep_progress = true;
+                self.warnings.push(unusable(PROGRESS, &why));
+            }
+        }
         self.data = Some(dir);
         self.apply_settings(settings);
         self.apply_palette();
@@ -203,7 +219,7 @@ impl App {
             match (find(from), find(to)) {
                 (Some(from), Some(to)) => state.edits.replace(from.id, to.id),
                 _ => self.warnings.push(format!(
-                    "Reemplazo ignorado por un bloque desconocido: {from} → {to}"
+                    "Reemplazo ignorado por un bloque desconocido: {from} » {to}"
                 )),
             }
         }
@@ -427,8 +443,12 @@ impl App {
         self.check_edits();
         self.grid = generate(&self.state).and_then(Result::ok);
         let grid = self.grid.as_ref();
-        self.faces = grid.map(viewer::visible_faces).unwrap_or_default();
         self.lines = grid.map(materials).unwrap_or_default();
+        self.key = grid.map(grid_key).unwrap_or_default();
+        if let Some(grid) = grid {
+            self.guide.layer = self.guide.layer.min(grid.size[1].saturating_sub(1));
+        }
+        self.reface();
     }
 
     /// Generating takes long enough at scale 8 that a drag only applies when released.
@@ -458,8 +478,7 @@ impl App {
             ui.separator();
             ui.selectable_value(&mut self.mode, Mode::View, "Vista");
             ui.selectable_value(&mut self.mode, Mode::Palettes, "Paletas");
-            ui.add_enabled(false, egui::Button::new("Construir"))
-                .on_disabled_hover_text("Todavía no disponible");
+            ui.selectable_value(&mut self.mode, Mode::Build, "Construir");
         });
     }
 
@@ -765,6 +784,9 @@ impl eframe::App for App {
         {
             self.undo();
         }
+        if free && self.mode == Mode::Build && !ui.ctx().egui_wants_keyboard_input() {
+            self.layer_keys(ui.ctx());
+        }
         Panel::top("user").show(ui, |ui| self.username_bar(ui));
         Panel::bottom("status").show(ui, |ui| self.status_line(ui));
         Panel::left("controls").default_size(280.0).show(ui, |ui| {
@@ -785,6 +807,13 @@ impl eframe::App for App {
                     .min_size(80.0)
                     .show(ui, |ui| self.materials_panel(ui));
                 egui::CentralPanel::default().show(ui, |ui| {
+                    let label = format!(
+                        "Mostrar solo hasta la capa actual ({})",
+                        self.guide.layer + 1
+                    );
+                    if ui.checkbox(&mut self.guide.cut, label).changed() {
+                        self.reface();
+                    }
                     let mut camera = self.camera;
                     let pick = viewer::show(ui, &self.faces, &mut camera, self.atlas());
                     self.camera = camera;
@@ -792,6 +821,14 @@ impl eframe::App for App {
                         self.picked(pick);
                     }
                 });
+            }
+            Mode::Build => {
+                if self.grid.is_some() {
+                    Panel::right("layer")
+                        .default_size(220.0)
+                        .show(ui, |ui| self.layer_panel(ui));
+                }
+                egui::CentralPanel::default().show(ui, |ui| self.plan(ui));
             }
             Mode::Palettes => {
                 let command = egui::CentralPanel::default()
@@ -980,6 +1017,41 @@ mod tests {
     }
 
     #[test]
+    fn progress_survives_a_restart() {
+        let dir = config::test_dir("progress");
+        let mut app = stored(&dir);
+        app.state.skin = Some(test_skin(ArmModel::Classic));
+        app.dirty = true;
+        app.regenerate();
+        app.set_done(0, true);
+        app.set_done(3, true);
+        app.set_done(3, false);
+
+        let again = stored(&dir);
+        assert_eq!(again.progress, app.progress);
+        assert_eq!(again.progress[&app.key].len(), 1);
+
+        std::fs::write(dir.join(PROGRESS), "[1]").unwrap();
+        let mut broken = stored(&dir);
+        assert_eq!(broken.warnings.len(), 1);
+        broken.set_done(1, true);
+        assert_eq!(std::fs::read_to_string(dir.join(PROGRESS)).unwrap(), "[1]");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn layers_stay_in_range_and_cut_the_preview() {
+        let mut app = loaded();
+        let all = app.faces.len();
+        app.guide.cut = true;
+        app.reface();
+        assert!(app.faces.len() < all);
+        app.go_to_layer(1000);
+        assert_eq!(app.guide.layer, app.grid.as_ref().unwrap().size[1] - 1);
+        assert_eq!(app.faces.len(), all);
+    }
+
+    #[test]
     fn corrupt_files_are_not_overwritten() {
         let dir = config::test_dir("keep");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1066,7 +1138,21 @@ mod tests {
             warnings: vec!["aviso".to_owned()],
             ..loaded()
         };
-        for mut app in [App::default(), loaded(), empty, failed, editor] {
+        let building = |mut app: App| {
+            app.mode = Mode::Build;
+            app
+        };
+        let empty_guide = building(App::default());
+        let guide = building(loaded());
+        for mut app in [
+            App::default(),
+            loaded(),
+            empty,
+            failed,
+            editor,
+            empty_guide,
+            guide,
+        ] {
             for _ in 0..2 {
                 let mut out = ctx.run_ui(Default::default(), |ui| {
                     eframe::App::ui(&mut app, ui, &mut frame)

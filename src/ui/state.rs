@@ -286,7 +286,7 @@ mod tests {
         s.options.scale = 8;
         let start = std::time::Instant::now();
         let grid = generate(&s).unwrap().unwrap();
-        let faces = crate::ui::viewer::visible_faces(&grid).len();
+        let faces = crate::ui::viewer::visible_faces(&grid, None).len();
         println!("scale 8: {:?}, {faces} faces", start.elapsed());
     }
 }

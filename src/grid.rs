@@ -149,6 +149,21 @@ pub fn apply(grid: BlockGrid, edits: &Edits) -> BlockGrid {
     }
 }
 
+/// FNV-1a 64 of what is built: the same statue gets the same key in every session.
+pub fn grid_key(g: &BlockGrid) -> String {
+    let size = g.size.iter().flat_map(|n| n.to_le_bytes());
+    let cells = g.cells.iter().flat_map(|k| k.to_le_bytes());
+    // The separator keeps "ab","c" apart from "a","bc".
+    let ids = g.palette.iter().flat_map(|b| b.id.bytes().chain([0]));
+    let hash = size
+        .chain(cells)
+        .chain(ids)
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, byte| {
+            (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +193,22 @@ mod tests {
     const STONE: &str = "minecraft:stone";
     const TUFF: &str = "minecraft:tuff";
     const DIRT: &str = "minecraft:cobblestone";
+
+    #[test]
+    fn key_is_stable_and_follows_the_statue() {
+        let key = grid_key(&statue());
+        assert_eq!(key, grid_key(&statue()));
+        let mut other = statue();
+        other.cells[0] = 2;
+        assert_ne!(key, grid_key(&other));
+        let mut edits = Edits::default();
+        edits.replace(TUFF, DIRT);
+        assert_ne!(key, grid_key(&apply(statue(), &edits)));
+        // Painting a block as it already was changes nothing.
+        let mut edits = Edits::default();
+        edits.paint([0, 0, 0], STONE);
+        assert_eq!(key, grid_key(&apply(statue(), &edits)));
+    }
 
     #[test]
     fn replacement_merges_and_materials_add_up() {
