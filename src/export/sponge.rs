@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use fastnbt::ByteArray;
+use fastnbt::{ByteArray, IntArray};
 use serde::{Deserialize, Serialize};
 
 use crate::blocks::McVersion;
@@ -19,6 +19,9 @@ struct Schematic {
     width: i16,
     height: i16,
     length: i16,
+    // WorldEdit 7.0.0 rejects a file without `Metadata` or `Offset`.
+    metadata: BTreeMap<String, i32>,
+    offset: IntArray,
     palette_max: i32,
     palette: BTreeMap<String, i32>,
     block_data: ByteArray,
@@ -55,6 +58,8 @@ pub fn encode(g: &BlockGrid, v: &McVersion) -> io::Result<Vec<u8>> {
         width,
         height,
         length,
+        metadata: BTreeMap::new(),
+        offset: IntArray::new(vec![0; 3]),
         palette_max: g.palette.len() as i32 + 1,
         palette,
         block_data: ByteArray::new(data.into_iter().map(|b| b as i8).collect()),
@@ -154,6 +159,9 @@ mod tests {
         assert_eq!(root["Height"], Value::Short(3));
         assert_eq!(root["Length"], Value::Short(4));
         assert_eq!(root["PaletteMax"], Value::Int(3));
+        assert_eq!(root["Metadata"], Value::Compound(HashMap::new()));
+        let offset = fastnbt::IntArray::new(vec![0; 3]);
+        assert_eq!(root["Offset"], Value::IntArray(offset));
         let palette = [
             ("minecraft:air", 0),
             ("minecraft:white_wool", 1),
