@@ -8,11 +8,11 @@ Solo sirve para Java Edition. Necesita conexión a internet la primera vez, para
 
 ## Conseguir el programa
 
-**Windows.** El `.exe` sale del artefacto `statues-mc-Windows` de la pestaña Actions del repositorio en GitHub (hace falta haber iniciado sesión). También puedes compilarlo en Windows: instala Rust con [rustup](https://rustup.rs) (incluye o te pide las herramientas de compilación de C++ de Visual Studio) y sigue "Compilar".
+**Windows.** Descarga `statues-mc-<versión>-windows-x64.exe` de la sección Releases del repositorio y ábrelo; no se instala ni necesita nada más. No está firmado, así que Windows puede avisar con «Windows protegió su PC»: pulsa «Más información» y «Ejecutar de todas formas». También puedes compilarlo: instala Rust con [rustup](https://rustup.rs) y sigue "Compilar".
 
-**Linux.** Descarga el artefacto `statues-mc-Linux` y dale permiso de ejecución (`chmod +x statues-mc`), o compílalo. El binario del CI puede no arrancar en distribuciones con una glibc más antigua que la del servidor de compilación; en ese caso compílalo en tu equipo.
+**Linux.** Descarga `statues-mc-<versión>-linux-x64.tar.gz` de Releases, descomprímelo y ejecuta `./statues-mc`. Puede no arrancar en distribuciones con una glibc más antigua que la del servidor de compilación; en ese caso compílalo en tu equipo.
 
-Los artefactos de Actions caducan a los 90 días; pasado ese plazo hay que volver a lanzar el workflow o compilar.
+`SHA256SUMS.txt`, en la misma página, permite comprobar que la descarga llegó íntegra.
 
 ### Compilar
 
