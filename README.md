@@ -40,7 +40,7 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
    - **2ª capa**: relieve (sobresale un bloque), plana (pintada encima) u oculta.
    - **Interior**: hueco o macizo (relleno de roca, `cobblestone`).
    - **Brillo, contraste, saturación**: cambian la skin antes de elegir los bloques.
-   - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "Solo esta familia" en "Piedra y variantes". La familia "Caros" viene desactivada.
+   - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "solo" en "Piedra y variantes". La familia "Caros" viene desactivada.
 3. En la vista 3D, arrastra para girar y usa la rueda para acercar.
 4. Debajo está la lista de materiales, con el total y los stacks. **Copiar** la pone en el portapapeles.
 5. **Exportar…** y elige el formato.
@@ -53,7 +53,13 @@ La primera vez que están activadas, el programa descarga el `client.jar` de la 
 
 ## Paletas
 
-En **Paletas** eliges los bloques con sus iconos: uno a uno, por familia ("Todo", "Nada", "Solo esta familia") o filtrando con el buscador y pulsando "Solo estos". Puedes guardar varias paletas con nombre, duplicarlas, borrarlas e importarlas o exportarlas como JSON. Los bloques que no existen en la versión elegida salen desactivados.
+Una paleta es la lista de bloques que puede usar la estatua. Para crear una, abre **Paletas**, pulsa **+ Nueva paleta**, escribe el nombre y pulsa Enter o **Crear**. Nace vacía: haz clic en los bloques para añadirlos.
+
+- Cada bloque es un cuadro con su textura (el nombre sale al pasar el ratón). Los elegidos tienen borde y marca; los demás salen atenuados.
+- **En tu paleta** muestra arriba los elegidos; un clic los quita.
+- Cada familia tiene su contador y los botones "todo", "nada" y "solo" (deja la paleta solo con esa familia). **Marcar todo** y **Vaciar** actúan sobre la paleta entera, y con el buscador, **Solo estos** deja lo que se ve.
+- **Renombrar**, **Duplicar**, **Borrar** (pide confirmación; siempre queda al menos una paleta), **Importar** y **Exportar paleta** (JSON).
+- Los cambios se guardan automáticamente. Los bloques que no existen en la versión elegida salen desactivados.
 
 ## Reemplazar y pintar
 

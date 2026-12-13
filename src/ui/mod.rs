@@ -313,6 +313,10 @@ impl App {
                 self.library.add(&name, blocks);
                 self.save_palettes();
             }
+            Command::Rename(name) => {
+                self.library.rename(&name);
+                self.save_palettes();
+            }
             Command::Delete => {
                 let name = &self.library.current().name;
                 self.pending = Some(Pending {
@@ -886,8 +890,9 @@ impl eframe::App for App {
                     .show(ui, |ui| {
                         // Apart, so that the editor can be borrowed along with the textures.
                         let mut editor = std::mem::take(&mut self.editor);
-                        let command =
-                            editor.show(ui, &self.library, self.state.version, self.atlas());
+                        let saves = self.data.is_some() && !self.keep_palettes;
+                        let version = self.state.version;
+                        let command = editor.show(ui, &self.library, version, self.atlas(), saves);
                         self.editor = editor;
                         command
                     })
@@ -1228,6 +1233,43 @@ mod tests {
         assert!(app.atlas().is_some());
         app.flat = true;
         assert!(app.atlas().is_none());
+    }
+
+    #[test]
+    fn palette_tiles_wrap_inside_the_panel() {
+        let mut frame = eframe::Frame::_new_kittest();
+        // The minimum window and the one of the report.
+        for (width, height) in [(640.0, 440.0), (1650.0, 830.0)] {
+            let ctx = egui::Context::default();
+            let mut app = App {
+                mode: Mode::Palettes,
+                ..loaded()
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, height),
+                )),
+                ..Default::default()
+            };
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    eframe::App::ui(&mut app, ui, &mut frame)
+                });
+                out.textures_delta.clear();
+            }
+            let (panel, tiles) = &app.editor.drawn;
+            let panel = panel.unwrap();
+            assert!(panel.right() <= width, "{panel:?}");
+            let chosen = app.library.current().blocks.len();
+            assert_eq!(tiles.len(), chosen + crate::blocks_data::BLOCKS.len());
+            for (id, tile) in tiles {
+                assert!(
+                    tile.left() >= panel.left() && tile.right() <= panel.right(),
+                    "{id} {tile:?} outside {panel:?} at {width}"
+                );
+            }
+        }
     }
 
     #[test]
