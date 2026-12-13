@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::blocks::{BlockDef, McVersion, dither_pair, filler, find, nearest};
 use crate::color::{Adjust, ColorStyle, adjust, bayer, to_oklab};
-use crate::model::{Cell, Options, Pose, Voxels};
+use crate::model::{Cell, Hand, Metal, Options, Pose, ToolKind, Tools, Voxels};
 use crate::skin::Skin;
 
 pub struct BlockGrid {
@@ -18,10 +18,12 @@ pub struct BlockGrid {
 #[derive(Debug)]
 pub struct EmptyPalette;
 
+/// `real` is the version to take the metal's own block from for tool blades, if wanted.
 pub fn quantize(
     v: &Voxels,
     adj: &Adjust,
     pal: &[&'static BlockDef],
+    real: Option<&McVersion>,
 ) -> Result<BlockGrid, EmptyPalette> {
     if pal.is_empty() {
         return Err(EmptyPalette);
@@ -39,6 +41,8 @@ pub fn quantize(
     };
     // Per skin color: the block, the one dithered with it and its fraction.
     let mut matched: HashMap<[u8; 3], (&'static BlockDef, &'static BlockDef, f32)> = HashMap::new();
+    // Tool colors are matched as they are: no skin adjustments, and never dithered.
+    let mut held: HashMap<[u8; 3], &'static BlockDef> = HashMap::new();
     let mut fill = None;
     let mut cells = Vec::with_capacity(v.cells.len());
     let [sx, _, sz] = v.size;
@@ -46,6 +50,21 @@ pub fn quantize(
         cells.push(match *cell {
             Cell::Air => 0,
             Cell::Fill => *fill.get_or_insert_with(|| index(filler())),
+            Cell::Tool { rgb, blade, metal } => {
+                let own = real
+                    .filter(|_| blade)
+                    .and_then(|v| block_in(metal.block(), v));
+                let block = match own.or_else(|| held.get(&rgb).copied()) {
+                    Some(block) => block,
+                    None => {
+                        let block = nearest(to_oklab(rgb), pal, ColorStyle::Fiel);
+                        let block = block.ok_or(EmptyPalette)?;
+                        held.insert(rgb, block);
+                        block
+                    }
+                };
+                index(block)
+            }
             Cell::Skin(rgb) => {
                 let (a, b, f) = match matched.get(&rgb) {
                     Some(&m) => m,
@@ -170,7 +189,7 @@ pub fn apply(grid: BlockGrid, edits: &Edits, v: &McVersion) -> BlockGrid {
 
 /// Identifies the shape of a statue: whose skin, what it looks like and how it is built. Not the
 /// blocks, so that paint and progress outlast a change of block, palette or version.
-pub fn geometry_key(user: &str, skin: &Skin, o: &Options) -> String {
+pub fn geometry_key(user: &str, skin: &Skin, o: &Options, icons: bool) -> String {
     // FNV-1a 64.
     let hash = skin
         .img
@@ -198,6 +217,24 @@ pub fn geometry_key(user: &str, skin: &Skin, o: &Options) -> String {
             .map(i16::to_string)
             .collect();
         key = format!("{key}-p{}", angles.join("."));
+    }
+    let Tools { right, left } = o.tools;
+    if right.kind != ToolKind::Ninguna || left.kind != ToolKind::Ninguna {
+        let code = |hand: Hand| {
+            let kind = match hand.kind {
+                ToolKind::Ninguna => return "0",
+                ToolKind::Pico => 0,
+                ToolKind::Espada => 1,
+            };
+            let metal = match hand.metal {
+                Metal::Diamante => 0,
+                Metal::Netherita => 1,
+            };
+            [["PD", "PN"], ["ED", "EN"]][kind][metal]
+        };
+        // The icons and the drawings differ in shape.
+        let from = if icons { 'i' } else { 'd' };
+        key = format!("{key}-t{}{}{from}", code(right), code(left));
     }
     key
 }
@@ -243,7 +280,7 @@ mod tests {
         use crate::skin::{ArmModel, test_skin};
         let skin = test_skin(ArmModel::Classic);
         assert_eq!(
-            geometry_key("Notch", &skin, &Options::default()),
+            geometry_key("Notch", &skin, &Options::default(), false),
             "notch-1c1762232b05655f-1-Relief-Hollow"
         );
     }
@@ -253,13 +290,16 @@ mod tests {
         use crate::skin::{ArmModel, test_skin};
         let skin = test_skin(ArmModel::Classic);
         let o = Options::default();
-        let key = geometry_key("Notch", &skin, &o);
-        assert_eq!(key, geometry_key("notch", &skin, &o));
-        assert_ne!(key, geometry_key("jeb_", &skin, &o));
-        assert_ne!(key, geometry_key("Notch", &test_skin(ArmModel::Slim), &o));
+        let key = geometry_key("Notch", &skin, &o, false);
+        assert_eq!(key, geometry_key("notch", &skin, &o, false));
+        assert_ne!(key, geometry_key("jeb_", &skin, &o, false));
+        assert_ne!(
+            key,
+            geometry_key("Notch", &test_skin(ArmModel::Slim), &o, false)
+        );
         let mut painted = skin.clone();
         painted.img.get_pixel_mut(8, 8).0[0] ^= 1;
-        assert_ne!(key, geometry_key("Notch", &painted, &o));
+        assert_ne!(key, geometry_key("Notch", &painted, &o, false));
         for other in [
             Options { scale: 2, ..o },
             Options {
@@ -271,7 +311,7 @@ mod tests {
                 ..o
             },
         ] {
-            assert_ne!(key, geometry_key("Notch", &skin, &other));
+            assert_ne!(key, geometry_key("Notch", &skin, &other, false));
         }
     }
 
@@ -286,12 +326,69 @@ mod tests {
             ..standing
         };
         assert_eq!(
-            geometry_key("Notch", &skin, &waving),
+            geometry_key("Notch", &skin, &waving, false),
             format!(
                 "{}-p0.-10.0.0.0.150.0.0.0.0.0.0.0.0.0",
-                geometry_key("Notch", &skin, &standing)
+                geometry_key("Notch", &skin, &standing, false)
             )
         );
+    }
+
+    #[test]
+    fn key_of_held_tools_adds_them() {
+        use crate::skin::{ArmModel, test_skin};
+        let skin = test_skin(ArmModel::Classic);
+        let bare = Options::default();
+        let armed = Options {
+            tools: Tools {
+                right: Hand {
+                    kind: ToolKind::Pico,
+                    metal: Metal::Diamante,
+                },
+                left: Hand {
+                    kind: ToolKind::Ninguna,
+                    metal: Metal::Netherita,
+                },
+            },
+            ..bare
+        };
+        let key = geometry_key("Notch", &skin, &bare, true);
+        assert_eq!(key, geometry_key("Notch", &skin, &bare, false));
+        for (icons, from) in [(true, 'i'), (false, 'd')] {
+            let got = geometry_key("Notch", &skin, &armed, icons);
+            assert_eq!(got, format!("{key}-tPD0{from}"));
+        }
+    }
+
+    #[test]
+    fn real_blocks_are_for_blades_in_versions_that_have_them() {
+        let pal = palette(latest(), &family_ids(Family::Wool));
+        let tool = |blade, metal| Cell::Tool {
+            rgb: [74, 237, 217],
+            blade,
+            metal,
+        };
+        let v = voxels(vec![
+            tool(true, Metal::Diamante),
+            tool(true, Metal::Netherita),
+            tool(false, Metal::Diamante),
+        ]);
+        let used = |real| {
+            let g = quantize(&v, &Adjust::default(), &pal, real).unwrap();
+            let id = |k: &u16| g.palette[usize::from(*k) - 1].id;
+            g.cells.iter().map(id).collect::<Vec<_>>()
+        };
+        let from_palette = used(None);
+        assert!(from_palette.iter().all(|id| id.ends_with("wool")));
+        let new = used(Some(latest()));
+        assert_eq!(
+            new[..2],
+            ["minecraft:diamond_block", "minecraft:netherite_block"]
+        );
+        assert_eq!(new[2], from_palette[2]);
+        // 1.12.2 has no netherite.
+        let old = used(Some(&VERSIONS[0]));
+        assert_eq!(old[..2], ["minecraft:diamond_block", from_palette[1]]);
     }
 
     #[test]
@@ -341,14 +438,14 @@ mod tests {
     #[test]
     fn quantize_empty_palette_errs() {
         let v = voxels(vec![Cell::Fill]);
-        assert!(quantize(&v, &Adjust::default(), &[]).is_err());
+        assert!(quantize(&v, &Adjust::default(), &[], None).is_err());
     }
 
     #[test]
     fn fill_uses_cobblestone() {
         let pal = palette(&VERSIONS[0], &family_ids(Family::Wool));
         let v = voxels(vec![Cell::Air, Cell::Fill]);
-        let g = quantize(&v, &Adjust::default(), &pal).unwrap();
+        let g = quantize(&v, &Adjust::default(), &pal, None).unwrap();
         assert_eq!(g.size, v.size);
         assert_eq!(g.cells, [0, 1]);
         assert_eq!(g.palette.len(), 1);
@@ -366,10 +463,10 @@ mod tests {
             size: [4, 4, 4],
             cells: vec![Cell::Skin([180; 3]); 64],
         };
-        let g = quantize(&v, &adj, &pal).unwrap();
+        let g = quantize(&v, &adj, &pal, None).unwrap();
         assert_eq!(g.palette.len(), 2);
-        assert_eq!(quantize(&v, &adj, &pal).unwrap().cells, g.cells);
-        let one = quantize(&v, &adj, &pal[..1]).unwrap();
+        assert_eq!(quantize(&v, &adj, &pal, None).unwrap().cells, g.cells);
+        let one = quantize(&v, &adj, &pal[..1], None).unwrap();
         assert!(one.cells.iter().all(|&c| c == 1));
     }
 
@@ -381,7 +478,7 @@ mod tests {
             ..Adjust::default()
         };
         let v = voxels(vec![Cell::Skin([255; 3]), Cell::Skin([255; 3])]);
-        let g = quantize(&v, &dark, &pal).unwrap();
+        let g = quantize(&v, &dark, &pal, None).unwrap();
         assert_eq!(g.cells, [1, 1]);
         assert_eq!(g.palette[0].id, "minecraft:black_concrete");
     }

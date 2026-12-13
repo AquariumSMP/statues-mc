@@ -18,8 +18,9 @@ use crate::color::{Adjust, ColorStyle};
 use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
 use crate::grid::{BlockGrid, Edits};
+use crate::items::Items;
 use crate::materials::{Line, materials};
-use crate::model::{Interior, Overlay, Pose, Preset};
+use crate::model::{Hand, Interior, Metal, Overlay, Pose, Preset, ToolKind};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
@@ -39,6 +40,16 @@ const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Relief, "Relieve"),
     (Overlay::Flat, "Plana"),
     (Overlay::Hidden, "Oculta"),
+];
+
+const TOOLS: [(ToolKind, &str); 3] = [
+    (ToolKind::Ninguna, "Ninguna"),
+    (ToolKind::Pico, "Pico"),
+    (ToolKind::Espada, "Espada"),
+];
+const METALS: [(Metal, &str); 2] = [
+    (Metal::Diamante, "Diamante"),
+    (Metal::Netherita, "Netherita"),
 ];
 
 const PALETTES_KEPT: &str = "Los cambios de paletas no se guardarán: palettes.json está dañado";
@@ -83,19 +94,22 @@ enum Textures {
     /// Never asked for: flat colors.
     #[default]
     Off,
-    Loading(Receiver<Result<textures::Atlas, String>>),
+    Loading(Receiver<Result<(textures::Atlas, Items), String>>),
     Ready(TextureHandle, HashMap<String, Rect>),
     Failed(String),
 }
 
 /// Reads the cache, downloading it first if there is none.
-fn cached_atlas(dir: &std::path::Path) -> Result<textures::Atlas, String> {
+fn cached_atlas(dir: &std::path::Path) -> Result<(textures::Atlas, Items), String> {
     if textures::load_cached(dir).is_none() {
         textures::download(dir).map_err(|e| e.to_string())?;
+    } else if !textures::asked_items(dir) {
+        // An older cache: fetch the icons too, but it serves as it is if that fails.
+        let _ = textures::download(dir);
     }
-    textures::load_cached(dir)
-        .map(|tiles| textures::build_atlas(&tiles))
-        .ok_or_else(|| textures::TextureError::Disk.to_string())
+    let tiles =
+        textures::load_cached(dir).ok_or_else(|| textures::TextureError::Disk.to_string())?;
+    Ok((textures::build_atlas(&tiles), textures::load_items(dir)))
 }
 
 #[derive(Default)]
@@ -156,6 +170,10 @@ impl App {
     pub fn new(ctx: &egui::Context) -> Self {
         let mut app = Self::default();
         app.load_data(config::dir());
+        // Before any statue, since the icons shape it; the drawings do until there are some.
+        if let Some(dir) = textures::cache_dir() {
+            app.state.items = textures::load_items(&dir);
+        }
         if app.wants_textures() {
             app.load_textures(ctx);
         }
@@ -251,6 +269,7 @@ impl App {
             saturation: s.adjust.saturation.clamp(0.0, 2.0),
             style: s.adjust.style,
         };
+        state.real_blocks = s.real_blocks;
         if validate_username(&s.last_user) {
             self.username = s.last_user.clone();
             self.last_user = s.last_user;
@@ -271,6 +290,7 @@ impl App {
             version: self.state.version.name.to_owned(),
             options: self.state.options,
             adjust: self.state.adjust,
+            real_blocks: self.state.real_blocks,
             last_user: self.last_user.clone(),
             // With the palettes unreadable, the one on screen is only a stand-in.
             palette: if self.keep_palettes {
@@ -410,7 +430,11 @@ impl App {
         };
         self.textures = match result.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Ok(Ok(atlas)) => {
+            Ok(Ok((atlas, items))) => {
+                if items != self.state.items {
+                    self.state.items = items;
+                    self.dirty = true;
+                }
                 let options = egui::TextureOptions::NEAREST;
                 let handle = ctx.load_texture("blocks", atlas.image, options);
                 Textures::Ready(handle, atlas.uv)
@@ -599,6 +623,31 @@ impl App {
                 changed = true;
             }
         });
+
+        ui.separator();
+        let tools = &mut s.options.tools;
+        changed |= hand(ui, "Mano derecha", "derecha", &mut tools.right);
+        changed |= hand(ui, "Mano izquierda", "izquierda", &mut tools.left);
+        changed |= ui
+            .checkbox(&mut s.real_blocks, "Usar bloques reales")
+            .on_hover_text(
+                "La hoja usa el bloque de diamante o de netherita, esté o no en la paleta",
+            )
+            .changed();
+        let netherite = [tools.right, tools.left]
+            .iter()
+            .any(|h| h.kind != ToolKind::Ninguna && h.metal == Metal::Netherita);
+        let too_old =
+            find(Metal::Netherita.block()).is_some_and(|b| b.since > s.version.data_version);
+        if s.real_blocks && netherite && too_old {
+            warn(
+                ui,
+                &format!(
+                    "El bloque de netherita no existe en {}: se usan bloques de la paleta",
+                    s.version.name
+                ),
+            );
+        }
 
         ui.separator();
         let a = &mut s.adjust;
@@ -868,6 +917,15 @@ fn preset_name(preset: Preset) -> &'static str {
     }
 }
 
+/// What one hand holds; true when it changed.
+fn hand(ui: &mut egui::Ui, label: &str, side: &str, hand: &mut Hand) -> bool {
+    let mut changed = choice(ui, label, &mut hand.kind, &TOOLS);
+    if hand.kind != ToolKind::Ninguna {
+        changed |= choice(ui, &format!("Metal ({side})"), &mut hand.metal, &METALS);
+    }
+    changed
+}
+
 /// Pitch and roll for every part that moves, and yaw for the head.
 fn pose_sliders(ui: &mut egui::Ui, pose: &mut Pose, responses: &mut Vec<egui::Response>) {
     for (name, angles) in [
@@ -1042,6 +1100,11 @@ mod tests {
         assert!(app.warnings.is_empty());
         app.state.version = &VERSIONS[0];
         app.state.options.scale = 3;
+        app.state.options.tools.left = Hand {
+            kind: ToolKind::Espada,
+            metal: Metal::Netherita,
+        };
+        app.state.real_blocks = true;
         app.last_user = "Notch".to_owned();
         app.run(
             Command::Create("Piedra".to_owned(), vec!["minecraft:stone"]),
@@ -1291,8 +1354,8 @@ mod tests {
         app.textures = Textures::Loading(result);
         app.poll_textures(&ctx);
         assert!(app.atlas().is_none());
-        send.send(Ok(textures::build_atlas(&HashMap::new())))
-            .unwrap();
+        let atlas = textures::build_atlas(&HashMap::new());
+        send.send(Ok((atlas, Items::default()))).unwrap();
         app.poll_textures(&ctx);
         assert!(app.atlas().is_some());
         app.flat = true;

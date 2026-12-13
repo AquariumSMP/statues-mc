@@ -108,6 +108,7 @@ pub struct Settings {
     pub version: String,
     pub options: Options,
     pub adjust: Adjust,
+    pub real_blocks: bool,
     pub last_user: String,
     /// Name of the active palette.
     pub palette: String,
@@ -122,6 +123,7 @@ impl Default for Settings {
             version: String::new(),
             options: Options::default(),
             adjust: Adjust::default(),
+            real_blocks: false,
             last_user: String::new(),
             palette: String::new(),
             textures: true,

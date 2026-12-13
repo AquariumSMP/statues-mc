@@ -1,5 +1,6 @@
 //! Voxel statue of a skin: x east, y up, z south, the statue faces +Z.
 
+use crate::items::{Items, Sprite};
 use crate::skin::{ArmModel, Face, Layer, Part, Skin};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -104,6 +105,45 @@ impl Preset {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ToolKind {
+    #[default]
+    Ninguna,
+    Pico,
+    Espada,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Metal {
+    #[default]
+    Diamante,
+    Netherita,
+}
+
+impl Metal {
+    /// The block of this metal.
+    pub fn block(self) -> &'static str {
+        match self {
+            Self::Diamante => "minecraft:diamond_block",
+            Self::Netherita => "minecraft:netherite_block",
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Hand {
+    pub kind: ToolKind,
+    pub metal: Metal,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Tools {
+    pub right: Hand,
+    pub left: Hand,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -112,6 +152,7 @@ pub struct Options {
     pub overlay: Overlay,
     pub interior: Interior,
     pub pose: Pose,
+    pub tools: Tools,
 }
 
 impl Default for Options {
@@ -121,6 +162,7 @@ impl Default for Options {
             overlay: Overlay::Relief,
             interior: Interior::Hollow,
             pose: Pose::default(),
+            tools: Tools::default(),
         }
     }
 }
@@ -129,6 +171,12 @@ impl Default for Options {
 pub enum Cell {
     Air,
     Skin([u8; 3]),
+    /// Part of a held tool; `blade` is false on the handle.
+    Tool {
+        rgb: [u8; 3],
+        blade: bool,
+        metal: Metal,
+    },
     Fill,
 }
 
@@ -149,12 +197,24 @@ const PRIORITY: [Face; 6] = [
     Face::Bottom,
 ];
 
-pub fn build(skin: &Skin, o: &Options) -> Voxels {
+pub fn build(skin: &Skin, o: &Options, items: &Items) -> Voxels {
     let s = usize::from(o.scale.clamp(1, 8));
     let parts = Part::ALL.map(|part| Placed::new(part, skin.arms, s, &o.pose));
     let mut low = [i64::MAX; 3];
     let mut high = [i64::MIN; 3];
-    for [from, to] in parts.iter().map(Placed::bounds) {
+    let held: Vec<Held> = [
+        (Part::RightArm, o.tools.right),
+        (Part::LeftArm, o.tools.left),
+    ]
+    .into_iter()
+    .filter_map(|(part, hand)| {
+        let sprite = items.sprite(hand.kind, hand.metal)?;
+        let arm = Placed::new(part, skin.arms, s, &o.pose);
+        Some(Held::new(arm, s, sprite, hand.metal))
+    })
+    .collect();
+    let boxes = parts.iter().map(Placed::bounds);
+    for [from, to] in boxes.chain(held.iter().map(Held::bounds)) {
         for i in 0..3 {
             low[i] = low[i].min(from[i]);
             high[i] = high[i].max(to[i]);
@@ -164,7 +224,7 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
     let size: [usize; 3] = std::array::from_fn(|i| (high[i] - low[i] + 2) as usize);
     let index = |[x, y, z]: [usize; 3]| (y * size[2] + z) * size[0] + x;
     let shift = |cell: [i64; 3]| std::array::from_fn(|i| (cell[i] - low[i] + 1) as usize);
-    let mut grid: Vec<Option<[u8; 3]>> = vec![None; size.iter().product()];
+    let mut grid: Vec<Option<Cell>> = vec![None; size.iter().product()];
 
     for placed in &parts {
         let (part, dim) = (placed.part, placed.dim);
@@ -185,7 +245,7 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
                         .or_else(|| texel(skin, part, Layer::Base, face, at))
                 })
                 .unwrap_or_default();
-            grid[index(shift(cell))].get_or_insert(color);
+            grid[index(shift(cell))].get_or_insert(Cell::Skin(color));
         }
     }
 
@@ -209,9 +269,16 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
                     texel(skin, part, Layer::Overlay, face, [col / s, row / s])
                 });
                 if let Some(color) = color {
-                    grid[index(shift(cell))].get_or_insert(color);
+                    grid[index(shift(cell))].get_or_insert(Cell::Skin(color));
                 }
             }
+        }
+    }
+
+    // Last, so that a tool never takes the place of the statue.
+    for tool in &held {
+        for (cell, pixel) in tool.voxels() {
+            grid[index(shift(cell))].get_or_insert(pixel);
         }
     }
 
@@ -236,7 +303,7 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
             let p = std::array::from_fn(|i| lo[i] + local[i]);
             match grid[index(p)] {
                 None => Cell::Air,
-                Some(color) if exposed(p) => Cell::Skin(color),
+                Some(cell) if exposed(p) => cell,
                 Some(_) if o.interior == Interior::Solid => Cell::Fill,
                 Some(_) => Cell::Air,
             }
@@ -373,51 +440,135 @@ impl Placed {
         }
     }
 
+    /// Where a point of the standing part ends up.
+    fn posed(&self, at: [f64; 3]) -> [f64; 3] {
+        let [pitch, yaw, roll] = self.turn;
+        let v = std::array::from_fn(|i| at[i] - self.pivot[i]);
+        // Roll first, then pitch, then yaw.
+        let v = rotate(rotate(rotate(v, [0, 1], roll), [1, 2], pitch), [2, 0], yaw);
+        std::array::from_fn(|i| v[i] + self.pivot[i])
+    }
+
+    /// The point of the standing part that ends up at `at`.
+    fn standing(&self, at: [f64; 3]) -> [f64; 3] {
+        let [pitch, yaw, roll] = self.turn;
+        let v = std::array::from_fn(|i| at[i] - self.pivot[i]);
+        let v = rotate(
+            rotate(rotate(v, [2, 0], -yaw), [1, 2], -pitch),
+            [0, 1],
+            -roll,
+        );
+        std::array::from_fn(|i| v[i] + self.pivot[i])
+    }
+
     /// Box around the turned part and its relief.
     fn bounds(&self) -> [[i64; 3]; 2] {
-        let mut low = [f64::MAX; 3];
-        let mut high = [f64::MIN; 3];
-        let [pitch, yaw, roll] = self.turn;
-        for corner in 0..8 {
-            let v = std::array::from_fn(|i| {
-                let side = if corner >> i & 1 == 0 {
-                    -1.0
-                } else {
+        around(|corner| {
+            self.posed(std::array::from_fn(|i| {
+                let side = if corner[i] {
                     self.dim[i] as f64 + 1.0
+                } else {
+                    -1.0
                 };
-                self.min[i] + side - self.pivot[i]
-            });
-            // Roll first, then pitch, then yaw.
-            let v = rotate(rotate(rotate(v, [0, 1], roll), [1, 2], pitch), [2, 0], yaw);
-            for i in 0..3 {
-                low[i] = low[i].min(v[i] + self.pivot[i]);
-                high[i] = high[i].max(v[i] + self.pivot[i]);
-            }
-        }
-        [low.map(|v| v.floor() as i64), high.map(|v| v.ceil() as i64)]
+                self.min[i] + side
+            }))
+        })
     }
 
     /// Every cell of the bounds with the voxel of the standing part found at its center. Looking
     /// backwards from the cells leaves no holes, as turning the voxels forwards would.
     fn voxels(&self) -> impl Iterator<Item = ([i64; 3], [isize; 3])> + '_ {
-        let [low, high] = self.bounds();
-        let [pitch, yaw, roll] = self.turn;
-        let size = std::array::from_fn(|i| (high[i] - low[i]) as usize);
-        positions(size).map(move |p| {
-            let cell: [i64; 3] = std::array::from_fn(|i| low[i] + p[i] as i64);
-            let v = std::array::from_fn(|i| cell[i] as f64 + 0.5 - self.pivot[i]);
-            let v = rotate(
-                rotate(rotate(v, [2, 0], -yaw), [1, 2], -pitch),
-                [0, 1],
-                -roll,
-            );
+        cells_of(self.bounds()).map(move |cell| {
+            let v = self.standing(cell.map(|c| c as f64 + 0.5));
             // The nudge settles centers that land on a voxel border after a quarter turn.
-            let local = std::array::from_fn(|i| {
-                (v[i] + self.pivot[i] - self.min[i] + 1e-9).floor() as isize
-            });
+            let local = std::array::from_fn(|i| (v[i] - self.min[i] + 1e-9).floor() as isize);
             (cell, local)
         })
     }
+}
+
+/// How far a tool tips forward around the grip, from the 45 degrees its icon is drawn at.
+const TIP: f64 = 35.0;
+/// Sprite pixel held in the hand, column and row.
+const GRIP: [i64; 2] = [2, 13];
+
+/// A tool in the hand of an arm: a slab one skin pixel thick through the middle of the arm, the
+/// icon's right to the front and its bottom down.
+struct Held<'a> {
+    arm: Placed,
+    /// In voxels, on the hanging arm.
+    grip: [f64; 3],
+    /// Voxels per sprite pixel.
+    s: f64,
+    sprite: &'a Sprite,
+    metal: Metal,
+}
+
+impl<'a> Held<'a> {
+    fn new(arm: Placed, s: usize, sprite: &'a Sprite, metal: Metal) -> Self {
+        let s = s as f64;
+        let grip = [
+            arm.min[0] + arm.dim[0] as f64 / 2.0,
+            arm.min[1] + s,
+            arm.min[2] + 2.0 * s,
+        ];
+        Self {
+            arm,
+            grip,
+            s,
+            sprite,
+            metal,
+        }
+    }
+
+    fn bounds(&self) -> [[i64; 3]; 2] {
+        // The sprite reaches half a pixel beyond the centers of its outer rows and columns.
+        let span = |from: i64, to: i64| [from as f64 - 0.5, to as f64 + 0.5];
+        let spans = [
+            span(0, 0),
+            span(GRIP[1] - 15, GRIP[1]),
+            span(-GRIP[0], 15 - GRIP[0]),
+        ];
+        around(|corner| {
+            let d = std::array::from_fn(|i| spans[i][usize::from(corner[i])] * self.s);
+            let d = rotate(d, [1, 2], TIP.to_radians());
+            self.arm.posed(std::array::from_fn(|i| self.grip[i] + d[i]))
+        })
+    }
+
+    /// The cells the tool fills, found backwards like the parts.
+    fn voxels(&self) -> impl Iterator<Item = ([i64; 3], Cell)> + '_ {
+        cells_of(self.bounds()).filter_map(move |cell| {
+            let q = self.arm.standing(cell.map(|c| c as f64 + 0.5));
+            let d = std::array::from_fn(|i| q[i] - self.grip[i]);
+            let d = rotate(d, [1, 2], -TIP.to_radians());
+            let [x, y, z] = d.map(|v| (v / self.s + 0.5 + 1e-9).floor() as i64);
+            let u = usize::try_from(z + GRIP[0]).ok()?;
+            let v = usize::try_from(GRIP[1] - y).ok()?;
+            let (rgb, blade) = (*self.sprite.get(v)?.get(u)?)?;
+            let metal = self.metal;
+            (x == 0).then_some((cell, Cell::Tool { rgb, blade, metal }))
+        })
+    }
+}
+
+/// The voxel box around eight corners, each asked for by which end it takes on every axis.
+fn around(corner: impl Fn([bool; 3]) -> [f64; 3]) -> [[i64; 3]; 2] {
+    let mut low = [f64::MAX; 3];
+    let mut high = [f64::MIN; 3];
+    for n in 0..8 {
+        let v = corner(std::array::from_fn(|i| n >> i & 1 == 1));
+        for i in 0..3 {
+            low[i] = low[i].min(v[i]);
+            high[i] = high[i].max(v[i]);
+        }
+    }
+    [low.map(|v| v.floor() as i64), high.map(|v| v.ceil() as i64)]
+}
+
+fn cells_of([low, high]: [[i64; 3]; 2]) -> impl Iterator<Item = [i64; 3]> {
+    let size = std::array::from_fn(|i| (high[i] - low[i]) as usize);
+    positions(size).map(move |p| std::array::from_fn(|i| low[i] + p[i] as i64))
 }
 
 /// Turns `v` by `angle` in the plane of axes `a` and `b`, from `a` towards `b`.
@@ -498,7 +649,9 @@ mod tests {
                 overlay,
                 interior,
                 pose: Pose::default(),
+                tools: Tools::default(),
             },
+            &Items::default(),
         )
     }
 
@@ -648,7 +801,7 @@ mod tests {
                         match s {
                             Cell::Air => assert_eq!(h, Cell::Air),
                             Cell::Fill => assert!(enclosed && h == Cell::Air),
-                            Cell::Skin(_) => assert!(!enclosed && h == s),
+                            Cell::Skin(_) | Cell::Tool { .. } => assert!(!enclosed && h == s),
                         }
                     }
                 }
@@ -714,7 +867,7 @@ mod tests {
             pose,
             ..Options::default()
         };
-        build(&test_skin(arms), &o)
+        build(&test_skin(arms), &o, &Items::default())
     }
 
     /// Mean position of the cells of one base face, as a fraction of the statue's box.
@@ -838,6 +991,66 @@ mod tests {
             cells,
         };
         assert_eq!(components(&v), 1);
+    }
+
+    fn holding(right: Hand, left: Hand, pose: Pose, arms: ArmModel, scale: u8) -> Voxels {
+        let o = Options {
+            scale,
+            pose,
+            tools: Tools { right, left },
+            ..Options::default()
+        };
+        build(&test_skin(arms), &o, &Items::default())
+    }
+
+    const PICK: Hand = Hand {
+        kind: ToolKind::Pico,
+        metal: Metal::Diamante,
+    };
+    const SWORD: Hand = Hand {
+        kind: ToolKind::Espada,
+        metal: Metal::Netherita,
+    };
+
+    #[test]
+    fn tools_leave_one_face_connected_piece() {
+        for preset in Preset::ALL {
+            for s in [1, 2] {
+                for arms in ARMS {
+                    let v = holding(PICK, SWORD, preset.pose(), arms, s);
+                    assert_eq!(components(&v), 1, "{preset:?} scale {s} {arms:?}");
+                }
+            }
+        }
+        for pose in random_poses(100) {
+            let v = holding(SWORD, PICK, pose, ArmModel::Classic, 1);
+            assert_eq!(components(&v), 1, "{pose:?}");
+        }
+    }
+
+    #[test]
+    fn sword_points_forward_from_each_hand() {
+        let empty = Hand::default();
+        let bare = holding(empty, empty, Pose::default(), ArmModel::Classic, 1);
+        assert_eq!(bare, plain(Overlay::Relief));
+        for (right, left, low_x) in [(SWORD, empty, true), (empty, SWORD, false)] {
+            let v = holding(right, left, Pose::default(), ArmModel::Classic, 1);
+            let size = v.size.map(|d| d as usize);
+            let tool: Vec<([usize; 3], bool)> = positions(size)
+                .zip(&v.cells)
+                .filter_map(|(p, c)| match *c {
+                    Cell::Tool { blade, .. } => Some((p, blade)),
+                    _ => None,
+                })
+                .collect();
+            // One block thick, in front of the arm and far beyond the statue's face.
+            assert!(tool.iter().all(|(p, _)| p[0] == tool[0].0[0]), "{tool:?}");
+            assert_eq!(tool[0].0[0] < size[0] / 2, low_x);
+            assert!(v.size[2] > bare.size[2] + 4, "{:?}", v.size);
+            // Forward and slightly up: the tip is above the hand, at y 14 in this grid.
+            let tip = tool.iter().max_by_key(|(p, _)| p[2]).unwrap().0;
+            assert!(tip[1] > 14 && tip[2] > 18, "{tip:?}");
+        }
     }
 
     #[test]

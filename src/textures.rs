@@ -14,6 +14,7 @@ use ureq::Agent;
 use ureq::http::Uri;
 
 use crate::blocks_data::BLOCKS;
+use crate::items::{ICONS, Items, STICK};
 
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const HOSTS: [&str; 2] = ["piston-meta.mojang.com", "piston-data.mojang.com"];
@@ -86,6 +87,53 @@ pub fn cache_dir() -> Option<PathBuf> {
     crate::config::dir().map(|d| d.join("textures"))
 }
 
+/// Cache name of an item icon, also how the marker lists it.
+fn item_file(name: &str) -> String {
+    format!("item_{name}")
+}
+
+fn item_names() -> impl Iterator<Item = &'static str> {
+    ICONS.into_iter().flatten().chain([STICK])
+}
+
+/// A 16x16 item icon, transparent around the object.
+fn icon(png: &[u8]) -> Option<RgbaImage> {
+    let mut reader = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16);
+    limits.max_image_height = Some(16);
+    reader.limits(limits);
+    let img = reader.decode().ok()?.into_rgba8();
+    (img.dimensions() == (16, 16)).then_some(img)
+}
+
+/// The tools from the cached icons, or our drawings if any icon is missing or unusable.
+pub fn load_items(dir: &Path) -> Items {
+    let load = |name: &str| {
+        let file = std::fs::File::open(dir.join(format!("{}.png", item_file(name)))).ok()?;
+        icon(&read_limited(file, MAX_ENTRY)?)
+    };
+    let icons = ICONS.map(|metals| metals.map(load));
+    match load(STICK) {
+        Some(stick) if icons.iter().flatten().all(Option::is_some) => {
+            let icons = icons.map(|metals| metals.map(Option::unwrap_or_default));
+            Items::from_icons(icons, &stick)
+        }
+        _ => Items::default(),
+    }
+}
+
+fn marker(dir: &Path) -> Option<String> {
+    let file = std::fs::File::open(dir.join(MARKER)).ok()?;
+    String::from_utf8(read_limited(file, MAX_ENTRY)?).ok()
+}
+
+/// Whether the download that made the cache looked for the item icons.
+pub fn asked_items(dir: &Path) -> bool {
+    marker(dir)
+        .is_some_and(|m| item_names().all(|name| m.lines().any(|line| line == item_file(name))))
+}
+
 /// The first frame of a block texture; `None` unless it is 16 wide and fully opaque.
 pub fn tile(png: &[u8]) -> Option<RgbaImage> {
     let mut reader = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
@@ -111,8 +159,7 @@ fn read_limited(source: impl std::io::Read, limit: u64) -> Option<Vec<u8>> {
 
 /// `None` when there is no complete cache.
 pub fn load_cached(dir: &Path) -> Option<HashMap<String, RgbaImage>> {
-    let marker = std::fs::File::open(dir.join(MARKER)).ok()?;
-    let marker = String::from_utf8(read_limited(marker, MAX_ENTRY)?).ok()?;
+    let marker = marker(dir)?;
     let asked: BTreeSet<&str> = marker.lines().collect();
     if !all_names().iter().all(|n| asked.contains(n.as_str())) {
         return None;
@@ -216,6 +263,22 @@ fn store(dir: &Path, jar: &[u8], version: &str) -> Result<(), TextureError> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(TextureError::Disk),
         _ => {}
     }
+    // The icons are extras: without them the program draws its own.
+    for name in item_names() {
+        let entry = format!("assets/minecraft/textures/item/{name}.png");
+        let png = jar
+            .by_name(&entry)
+            .ok()
+            .and_then(|file| read_limited(file, MAX_ENTRY));
+        let Some(img) = png.and_then(|png| icon(&png)) else {
+            continue;
+        };
+        img.save_with_format(
+            dir.join(format!("{}.png", item_file(name))),
+            ImageFormat::Png,
+        )
+        .map_err(|_| TextureError::Disk)?;
+    }
     let mut stored = 0;
     // Only names from our own table become file names, never names from the jar.
     for name in all_names() {
@@ -234,7 +297,8 @@ fn store(dir: &Path, jar: &[u8], version: &str) -> Result<(), TextureError> {
     if stored == 0 {
         return Err(TextureError::BadResponse);
     }
-    let names: Vec<String> = all_names().into_iter().collect();
+    let mut names: Vec<String> = all_names().into_iter().collect();
+    names.extend(item_names().map(item_file));
     let marker = format!("{version}\n{}", names.join("\n"));
     std::fs::write(dir.join(MARKER), marker).map_err(|_| TextureError::Disk)
 }
@@ -417,6 +481,38 @@ mod tests {
     }
 
     #[test]
+    fn item_icons_are_optional_and_can_complete_a_cache() {
+        use std::io::Write as _;
+        let jar = |items: &[&str]| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default();
+            let blocks = ["block/stone".to_owned()];
+            let items = items.iter().map(|n| format!("item/{n}"));
+            for name in blocks.into_iter().chain(items) {
+                let entry = format!("assets/minecraft/textures/{name}.png");
+                zip.start_file(entry, options).unwrap();
+                zip.write_all(&solid(16, 16, 255)).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let dir = temp("items");
+        let all: Vec<&str> = item_names().collect();
+        // One icon short: the drawings are used, and the blocks still count.
+        store(&dir, &jar(&all[1..]), "1.0").unwrap();
+        assert!(load_cached(&dir).is_some() && asked_items(&dir));
+        assert!(!load_items(&dir).icons);
+        store(&dir, &jar(&all), "1.1").unwrap();
+        assert!(load_items(&dir).icons);
+        // A cache from before the icons were asked for is complete, but says so.
+        let names: Vec<String> = all_names().into_iter().collect();
+        std::fs::write(dir.join(MARKER), format!("1.0\n{}", names.join("\n"))).unwrap();
+        assert!(load_cached(&dir).is_some() && !asked_items(&dir));
+        std::fs::write(dir.join("item_stick.png"), solid(32, 32, 255)).unwrap();
+        assert!(!load_items(&dir).icons);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "downloads the real client jar"]
     fn downloads_every_texture() {
         let dir = temp("real");
@@ -428,6 +524,7 @@ mod tests {
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
         println!("{} textures", tiles.len());
+        assert!(load_items(&dir).icons);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

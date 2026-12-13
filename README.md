@@ -40,6 +40,7 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
    - **2ª capa**: relieve (sobresale un bloque), plana (pintada encima) u oculta.
    - **Interior**: hueco o macizo (relleno de roca, `cobblestone`).
    - **Pose**: De pie, Caminando, Saludando, Atacando, Minando, Sentado o Brazos arriba. En **Ángulos** se ajustan a mano la cabeza, los brazos y las piernas (el torso no se mueve); **Restablecer pose** vuelve a De pie. Si una pose deja un trozo suelto, se une al resto con los bloques mínimos, para que todo se pueda construir pegado. Cada pose es una estatua distinta: su pintura y progreso se guardan aparte, y los de la estatua de pie no cambian.
+   - **Mano derecha / Mano izquierda**: nada, pico o espada, de diamante o netherita, hecho con bloques. La forma es la del icono del objeto en el juego si ya se descargaron las texturas (aunque luego desactives **Texturas**); si no, un dibujo propio parecido. Los bloques salen de la paleta activa; con **Usar bloques reales** la hoja se hace con bloque de diamante o de netherita aunque no estén en la paleta (el de netherita existe desde 1.16). Como la forma del icono y la del dibujo no coinciden, la pintura y el progreso de una estatua con herramientas se guardan aparte para cada una: descarga las texturas antes de empezar a construirla.
    - **Brillo, contraste, saturación**: cambian la skin antes de elegir los bloques.
    - **Estilo de color**: **Fiel** (el color más parecido, dando más peso al tono que a la claridad), **Liso** (prefiere texturas uniformes) o **Tramado** (mezcla dos bloques en un patrón fijo para acercarse más al color) o **Clásico** (la comparación de colores de las primeras versiones, para seguir una estatua que ya estabas construyendo con ella). Cambiarlo, igual que los ajustes anteriores, cambia los bloques pero no la forma: la pintura y el progreso se conservan. Si tienes una estatua a medio construir con una versión anterior del programa, elige **Clásico** para recuperar los mismos bloques.
    - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "solo" en "Piedra y variantes". La familia "Caros" viene desactivada.
@@ -51,7 +52,7 @@ Lo que ves (vista 3D, materiales, capas y archivo exportado) es siempre la misma
 
 ## Texturas
 
-La primera vez que están activadas, el programa descarga el `client.jar` de la última versión desde los servidores de Mojang y guarda solo las texturas de los bloques que usa. No se distribuye ninguna textura con el programa. Sin conexión se ven colores planos y el botón **Reintentar** vuelve a probar. La casilla **Texturas** las desactiva (y entonces no se descarga nada). Si una versión nueva del programa necesita texturas que no pidió antes, vuelve a descargarlas.
+La primera vez que están activadas, el programa descarga el `client.jar` de la última versión desde los servidores de Mojang y guarda solo las texturas de los bloques que usa y los iconos del pico, la espada y el palo. No se distribuye ninguna textura con el programa. Sin conexión se ven colores planos y el botón **Reintentar** vuelve a probar. La casilla **Texturas** las desactiva (y entonces no se descarga nada). Si una versión nueva del programa necesita texturas que no pidió antes, vuelve a descargarlas.
 
 ## Paletas
 
@@ -68,7 +69,7 @@ Una paleta es la lista de bloques que puede usar la estatua. Para crear una, abr
 - **Reemplazar** cambia un bloque por otro en toda la estatua: botón "Cambiar por…" en los materiales, o clic derecho sobre un bloque en la vista 3D. Los reemplazos activos aparecen en el panel izquierdo, con "Quitar".
 - **Pintar**: elige la herramienta **Pincel** y un bloque, y haz clic en la vista 3D. Arrastrar sigue girando. **Deshacer** (o Ctrl+Z) revierte los últimos cambios y **Borrar pintura** quita todos los bloques pintados.
 
-La pintura va unida a la forma de la estatua (usuario, skin, escala, 2ª capa, interior y pose): al cambiar de forma se guarda aparte y vuelve cuando recuperas la anterior. Los reemplazos valen para todas. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se conservan pero no se aplican (con aviso).
+La pintura va unida a la forma de la estatua (usuario, skin, escala, 2ª capa, interior, pose y herramientas): al cambiar de forma se guarda aparte y vuelve cuando recuperas la anterior. Los reemplazos valen para todas. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se conservan pero no se aplican (con aviso).
 
 ## Construir por capas
 
