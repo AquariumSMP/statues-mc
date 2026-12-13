@@ -22,7 +22,13 @@ pub struct Adjust {
     pub contrast: f32,
     /// 0..2, neutral 1.
     pub saturation: f32,
+    /// A saved `adjust` without it predates the styles: keep the matching it was built with.
+    #[serde(default = "legacy_style")]
     pub style: ColorStyle,
+}
+
+fn legacy_style() -> ColorStyle {
+    ColorStyle::Clasico
 }
 
 impl Default for Adjust {
@@ -134,5 +140,12 @@ mod tests {
         };
         let [r, g, b] = adjust(rgb, &flat);
         assert!(r > 40 && r < 128 && g.abs_diff(128) <= 1 && b < 210 && b > 128);
+    }
+
+    #[test]
+    fn saved_adjust_without_style_keeps_classic_matching() {
+        let old: Adjust = serde_json::from_str(r#"{"brightness":0.0}"#).unwrap();
+        assert_eq!(old.style, ColorStyle::Clasico);
+        assert_eq!(Adjust::default().style, ColorStyle::Fiel);
     }
 }

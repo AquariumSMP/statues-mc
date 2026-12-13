@@ -80,7 +80,7 @@ impl Preset {
                 p.head = [0, -10, 0];
             }
             Self::Atacando => {
-                p.right_arm = [100, 0, 0];
+                p.right_arm = [55, 15, 0];
                 p.left_arm = [-20, 0, 0];
                 p.right_leg = [15, 0, 0];
                 p.left_leg = [-15, 0, 0];
