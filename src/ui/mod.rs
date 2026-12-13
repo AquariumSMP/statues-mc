@@ -29,10 +29,11 @@ use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
-const STYLES: [(ColorStyle, &str); 3] = [
+const STYLES: [(ColorStyle, &str); 4] = [
     (ColorStyle::Fiel, "Fiel"),
     (ColorStyle::Liso, "Liso"),
     (ColorStyle::Tramado, "Tramado"),
+    (ColorStyle::Clasico, "Clásico"),
 ];
 const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Relief, "Relieve"),

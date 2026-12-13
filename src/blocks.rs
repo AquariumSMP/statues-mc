@@ -108,6 +108,9 @@ const GRAY: f32 = 0.03;
 /// weigh more than lightness, and noisy textures are penalized.
 fn distance([tl, ta, tb]: [f32; 3], block: &BlockDef, style: ColorStyle) -> f32 {
     let [l, a, b] = to_oklab(block.rgb);
+    if style == ColorStyle::Clasico {
+        return (tl - l).powi(2) + (ta - a).powi(2) + (tb - b).powi(2);
+    }
     let (target_chroma, chroma) = (ta.hypot(tb), a.hypot(b));
     let dc = target_chroma - chroma;
     // The part of the difference in the color plane that chroma does not explain.
@@ -298,6 +301,27 @@ mod tests {
             differs |= smooth.id != faithful.id;
         }
         assert!(differs);
+    }
+
+    /// The matching of the first release, which people may be half way through building.
+    #[test]
+    fn classic_is_the_plain_oklab_distance() {
+        let latest = &VERSIONS[VERSIONS.len() - 1];
+        let pal = available(latest);
+        let mut differs = false;
+        for i in 0..4096u32 {
+            let rgb = [i / 256, i / 16 % 16, i % 16].map(|v| (v * 17) as u8);
+            let lab = to_oklab(rgb);
+            let far = |b: &&BlockDef| -> f32 {
+                let other = to_oklab(b.rgb);
+                (0..3).map(|i| (lab[i] - other[i]).powi(2)).sum()
+            };
+            let before = pal.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+            assert_eq!(pick(rgb, ColorStyle::Clasico).id, before.id, "{rgb:?}");
+            differs |= pick(rgb, ColorStyle::Fiel).id != before.id;
+        }
+        assert!(differs);
+        assert_eq!(ColorStyle::default(), ColorStyle::Fiel);
     }
 
     #[test]

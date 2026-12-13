@@ -8,6 +8,8 @@ pub enum ColorStyle {
     Liso,
     /// Mixes two blocks in a fixed 3D pattern.
     Tramado,
+    /// Plain OKLab distance, as before `Fiel` existed, for statues already being built.
+    Clasico,
 }
 
 /// Skin color tweaks applied before block matching, and how to match.

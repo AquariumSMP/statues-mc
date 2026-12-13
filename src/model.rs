@@ -231,7 +231,7 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
             || near(1).any(|y| near(2).any(|z| near(0).any(|x| grid[index([x, y, z])].is_none())))
     };
     let trimmed: [usize; 3] = std::array::from_fn(|i| hi[i] - lo[i]);
-    let cells = positions(trimmed)
+    let mut cells: Vec<Cell> = positions(trimmed)
         .map(|local| {
             let p = std::array::from_fn(|i| lo[i] + local[i]);
             match grid[index(p)] {
@@ -242,10 +242,102 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
             }
         })
         .collect();
+    bridge(&mut cells, trimmed);
 
     Voxels {
         size: trimmed.map(|v| v as u32),
         cells,
+    }
+}
+
+/// Joins every group of blocks to the largest one with a shortest path of blocks colored like the
+/// group: the statue is built block by block, so no piece may float.
+fn bridge(cells: &mut [Cell], [sx, sy, sz]: [usize; 3]) {
+    let near = |i: usize| {
+        let (x, z, y) = (i % sx, i / sx % sz, i / sx / sz);
+        [
+            (x > 0).then(|| i - 1),
+            (x + 1 < sx).then(|| i + 1),
+            (z > 0).then(|| i - sx),
+            (z + 1 < sz).then(|| i + sx),
+            (y > 0).then(|| i - sx * sz),
+            (y + 1 < sy).then(|| i + sx * sz),
+        ]
+        .into_iter()
+        .flatten()
+    };
+
+    // The group of each cell, from 1; 0 is air.
+    let mut group = vec![0; cells.len()];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for start in 0..cells.len() {
+        if cells[start] == Cell::Air || group[start] != 0 {
+            continue;
+        }
+        let id = groups.len() + 1;
+        group[start] = id;
+        let mut found = vec![start];
+        let mut next = 0;
+        while let Some(&i) = found.get(next) {
+            next += 1;
+            for n in near(i) {
+                if cells[n] != Cell::Air && group[n] == 0 {
+                    group[n] = id;
+                    found.push(n);
+                }
+            }
+        }
+        groups.push(found);
+    }
+    let Some(main) = (0..groups.len()).max_by_key(|&g| groups[g].len()) else {
+        return;
+    };
+    let mut joined = vec![false; groups.len() + 1];
+    joined[main + 1] = true;
+
+    const UNSEEN: usize = usize::MAX;
+    let mut parent = vec![UNSEEN; cells.len()];
+    for (g, found) in groups.iter().enumerate() {
+        if joined[g + 1] {
+            continue;
+        }
+        // Breadth first from the whole group, through air and blocks alike.
+        let mut queue = found.clone();
+        for &i in &queue {
+            parent[i] = i;
+        }
+        let mut next = 0;
+        'search: while let Some(&i) = queue.get(next) {
+            next += 1;
+            for n in near(i) {
+                if parent[n] != UNSEEN {
+                    continue;
+                }
+                parent[n] = i;
+                queue.push(n);
+                if !joined[group[n]] {
+                    continue;
+                }
+                let mut path = vec![i];
+                while let Some(&at) = path.last()
+                    && parent[at] != at
+                {
+                    path.push(parent[at]);
+                }
+                let color = cells[path[path.len() - 1]];
+                for at in path {
+                    if cells[at] == Cell::Air {
+                        cells[at] = color;
+                        group[at] = g + 1;
+                    }
+                    joined[group[at]] = true;
+                }
+                break 'search;
+            }
+        }
+        for i in queue {
+            parent[i] = UNSEEN;
+        }
     }
 }
 
@@ -691,6 +783,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Manual angles far from any preset, the same every run.
+    fn random_poses(count: usize) -> impl Iterator<Item = Pose> {
+        let mut seed = 1u64;
+        let mut angle = move || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % 361) as i16 - 180
+        };
+        std::iter::repeat_with(move || {
+            let mut part = || [angle(), 0, angle()];
+            Pose {
+                head: [part()[0], part()[0] / 2, part()[0]],
+                right_arm: part(),
+                left_arm: part(),
+                right_leg: part(),
+                left_leg: part(),
+            }
+        })
+        .take(count)
+    }
+
+    #[test]
+    fn extreme_poses_are_one_face_connected_piece() {
+        let loose: Vec<(usize, Pose)> = random_poses(400)
+            .enumerate()
+            .filter(|&(_, pose)| {
+                let v = posed(pose, ArmModel::Classic, 1, Overlay::Relief);
+                components(&v) != 1
+            })
+            .collect();
+        assert!(
+            loose.is_empty(),
+            "{} loose: {:?}",
+            loose.len(),
+            loose.iter().map(|l| l.0).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn bridge_is_a_shortest_path_in_the_color_of_the_fragment() {
+        let (a, b) = (Cell::Skin([1; 3]), Cell::Skin([2; 3]));
+        let mut cells = vec![Cell::Air; 4 * 3];
+        cells[0] = a;
+        cells[1] = a;
+        cells[4 * 2 + 3] = b;
+        bridge(&mut cells, [4, 1, 3]);
+        let of = |want| cells.iter().filter(|&&c| c == want).count();
+        // Four steps apart: three blocks join them.
+        assert_eq!((of(a), of(b)), (2, 1 + 3));
+        let v = Voxels {
+            size: [4, 1, 3],
+            cells,
+        };
+        assert_eq!(components(&v), 1);
     }
 
     #[test]
