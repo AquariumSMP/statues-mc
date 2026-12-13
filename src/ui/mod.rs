@@ -19,7 +19,7 @@ use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETT
 use crate::export::{Format, export, formats_for, structure_limit};
 use crate::grid::{BlockGrid, Edits};
 use crate::materials::{Line, materials};
-use crate::model::{Interior, Overlay};
+use crate::model::{Interior, Overlay, Pose, Preset};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
@@ -232,6 +232,18 @@ impl App {
         state.version = version.unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
         state.options = s.options;
         state.options.scale = state.options.scale.clamp(1, 8);
+        // The sliders would clamp them later, without the statue noticing.
+        let pose = &mut state.options.pose;
+        for angles in [
+            &mut pose.head,
+            &mut pose.right_arm,
+            &mut pose.left_arm,
+            &mut pose.right_leg,
+            &mut pose.left_leg,
+        ] {
+            *angles = angles.map(|a| a.clamp(-180, 180));
+        }
+        pose.head[1] = pose.head[1].clamp(-90, 90);
         state.adjust = Adjust {
             brightness: s.adjust.brightness.clamp(-1.0, 1.0),
             contrast: s.adjust.contrast.clamp(0.0, 2.0),
@@ -577,6 +589,15 @@ impl App {
 
         changed |= choice(ui, "2ª capa", &mut s.options.overlay, &OVERLAYS);
         changed |= choice(ui, "Interior", &mut s.options.interior, &INTERIORS);
+        let presets = Preset::ALL.map(|p| (p.pose(), preset_name(p)));
+        changed |= choice(ui, "Pose", &mut s.options.pose, &presets);
+        ui.collapsing("Ángulos", |ui| {
+            pose_sliders(ui, &mut s.options.pose, &mut sliders);
+            if ui.button("Restablecer pose").clicked() {
+                s.options.pose = Pose::default();
+                changed = true;
+            }
+        });
 
         ui.separator();
         let a = &mut s.adjust;
@@ -825,13 +846,47 @@ fn choice<T: Copy + PartialEq>(
     let before = *value;
     let selected = options.iter().find(|(v, _)| *v == before);
     ComboBox::from_label(label)
-        .selected_text(selected.map_or("", |(_, name)| name))
+        .selected_text(selected.map_or("Personalizada", |(_, name)| name))
         .show_ui(ui, |ui| {
             for &(option, name) in options {
                 ui.selectable_value(value, option, name);
             }
         });
     *value != before
+}
+
+fn preset_name(preset: Preset) -> &'static str {
+    match preset {
+        Preset::DePie => "De pie",
+        Preset::Caminando => "Caminando",
+        Preset::Saludando => "Saludando",
+        Preset::Atacando => "Atacando",
+        Preset::Minando => "Minando",
+        Preset::Sentado => "Sentado",
+        Preset::BrazosArriba => "Brazos arriba",
+    }
+}
+
+/// Pitch and roll for every part that moves, and yaw for the head.
+fn pose_sliders(ui: &mut egui::Ui, pose: &mut Pose, responses: &mut Vec<egui::Response>) {
+    for (name, angles) in [
+        ("Cabeza", &mut pose.head),
+        ("Brazo derecho", &mut pose.right_arm),
+        ("Brazo izquierdo", &mut pose.left_arm),
+        ("Pierna derecha", &mut pose.right_leg),
+        ("Pierna izquierda", &mut pose.left_leg),
+    ] {
+        ui.label(name);
+        let head = name == "Cabeza";
+        let [pitch, yaw, roll] = angles;
+        let forward = if head { "Inclinación" } else { "Adelante" };
+        responses.push(ui.add(Slider::new(pitch, -180..=180).text(forward)));
+        if head {
+            responses.push(ui.add(Slider::new(yaw, -90..=90).text("Giro")));
+        }
+        let side = if head { "Ladeo" } else { "Separación" };
+        responses.push(ui.add(Slider::new(roll, -180..=180).text(side)));
+    }
 }
 
 impl eframe::App for App {
@@ -1195,7 +1250,7 @@ mod tests {
     fn stored_values_are_checked_and_unknown_blocks_reported() {
         let dir = config::test_dir("ranges");
         std::fs::create_dir_all(&dir).unwrap();
-        let settings = r#"{"version":"0.1","options":{"scale":200},"adjust":{"contrast":1e39},
+        let settings = r#"{"version":"0.1","options":{"scale":200,"pose":{"head":[0,500,0]}},"adjust":{"contrast":1e39},
             "last_user":"../x","palette":"b"}"#;
         std::fs::write(dir.join(SETTINGS), settings).unwrap();
         let palettes = r#"[{"name":"a","blocks":[]},
@@ -1204,6 +1259,7 @@ mod tests {
         let app = stored(&dir);
         assert_eq!(app.state.version.name, VERSIONS[VERSIONS.len() - 1].name);
         assert_eq!(app.state.options.scale, 8);
+        assert_eq!(app.state.options.pose.head, [0, 90, 0]);
         assert!(app.state.adjust.contrast <= 2.0);
         assert_eq!(app.username, "");
         assert_eq!(app.state.allowed, ["minecraft:stone"]);

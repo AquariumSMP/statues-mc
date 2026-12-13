@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::blocks::{BlockDef, McVersion, dither_pair, filler, find, nearest};
 use crate::color::{Adjust, ColorStyle, adjust, bayer, to_oklab};
-use crate::model::{Cell, Options, Voxels};
+use crate::model::{Cell, Options, Pose, Voxels};
 use crate::skin::Skin;
 
 pub struct BlockGrid {
@@ -181,13 +181,25 @@ pub fn geometry_key(user: &str, skin: &Skin, o: &Options) -> String {
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, byte| {
             (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    format!(
+    let mut key = format!(
         "{}-{hash:016x}-{}-{:?}-{:?}",
         user.to_ascii_lowercase(),
         o.scale,
         o.overlay,
         o.interior
-    )
+    );
+    // Only what differs from the default is added, so that old keys keep matching.
+    if o.pose != Pose::default() {
+        let angles: Vec<String> = o
+            .pose
+            .angles()
+            .iter()
+            .flatten()
+            .map(i16::to_string)
+            .collect();
+        key = format!("{key}-p{}", angles.join("."));
+    }
+    key
 }
 
 #[cfg(test)]
@@ -261,6 +273,25 @@ mod tests {
         ] {
             assert_ne!(key, geometry_key("Notch", &skin, &other));
         }
+    }
+
+    #[test]
+    fn key_of_a_pose_adds_its_angles() {
+        use crate::model::Preset;
+        use crate::skin::{ArmModel, test_skin};
+        let skin = test_skin(ArmModel::Classic);
+        let standing = Options::default();
+        let waving = Options {
+            pose: Preset::Saludando.pose(),
+            ..standing
+        };
+        assert_eq!(
+            geometry_key("Notch", &skin, &waving),
+            format!(
+                "{}-p0.-10.0.0.0.150.0.0.0.0.0.0.0.0.0",
+                geometry_key("Notch", &skin, &standing)
+            )
+        );
     }
 
     #[test]

@@ -17,6 +17,93 @@ pub enum Interior {
     Solid,
 }
 
+/// Joint angles in degrees, `[pitch, yaw, roll]`. Positive pitch swings a limb forward and makes
+/// the head look down, positive yaw turns to the statue's left, positive roll moves a limb away
+/// from the body. The torso does not move.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Pose {
+    pub head: [i16; 3],
+    pub right_arm: [i16; 3],
+    pub left_arm: [i16; 3],
+    pub right_leg: [i16; 3],
+    pub left_leg: [i16; 3],
+}
+
+impl Pose {
+    pub fn angles(&self) -> [[i16; 3]; 5] {
+        [
+            self.head,
+            self.right_arm,
+            self.left_arm,
+            self.right_leg,
+            self.left_leg,
+        ]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    DePie,
+    Caminando,
+    Saludando,
+    Atacando,
+    Minando,
+    Sentado,
+    BrazosArriba,
+}
+
+impl Preset {
+    pub const ALL: [Self; 7] = [
+        Self::DePie,
+        Self::Caminando,
+        Self::Saludando,
+        Self::Atacando,
+        Self::Minando,
+        Self::Sentado,
+        Self::BrazosArriba,
+    ];
+
+    pub fn pose(self) -> Pose {
+        let mut p = Pose::default();
+        match self {
+            Self::DePie => {}
+            Self::Caminando => {
+                p.right_arm = [-30, 0, 0];
+                p.left_arm = [30, 0, 0];
+                p.right_leg = [30, 0, 0];
+                p.left_leg = [-30, 0, 0];
+            }
+            Self::Saludando => {
+                p.right_arm = [0, 0, 150];
+                p.head = [0, -10, 0];
+            }
+            Self::Atacando => {
+                p.right_arm = [100, 0, 0];
+                p.left_arm = [-20, 0, 0];
+                p.right_leg = [15, 0, 0];
+                p.left_leg = [-15, 0, 0];
+            }
+            Self::Minando => {
+                p.right_arm = [60, 0, 0];
+                p.head = [20, 0, 0];
+                p.left_arm = [-10, 0, 0];
+            }
+            Self::Sentado => {
+                p.right_leg = [90, 0, 5];
+                p.left_leg = [90, 0, 5];
+                p.right_arm = [30, 0, 0];
+                p.left_arm = [30, 0, 0];
+            }
+            Self::BrazosArriba => {
+                p.right_arm = [0, 0, 170];
+                p.left_arm = [0, 0, 170];
+            }
+        }
+        p
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -24,6 +111,7 @@ pub struct Options {
     pub scale: u8,
     pub overlay: Overlay,
     pub interior: Interior,
+    pub pose: Pose,
 }
 
 impl Default for Options {
@@ -32,6 +120,7 @@ impl Default for Options {
             scale: 1,
             overlay: Overlay::Relief,
             interior: Interior::Hollow,
+            pose: Pose::default(),
         }
     }
 }
@@ -62,15 +151,28 @@ const PRIORITY: [Face; 6] = [
 
 pub fn build(skin: &Skin, o: &Options) -> Voxels {
     let s = usize::from(o.scale.clamp(1, 8));
-    // One spare cell on every side for the relief, trimmed away at the end.
-    let size = [16 * s + 2, 32 * s + 2, 8 * s + 2];
+    let parts = Part::ALL.map(|part| Placed::new(part, skin.arms, s, &o.pose));
+    let mut low = [i64::MAX; 3];
+    let mut high = [i64::MIN; 3];
+    for [from, to] in parts.iter().map(Placed::bounds) {
+        for i in 0..3 {
+            low[i] = low[i].min(from[i]);
+            high[i] = high[i].max(to[i]);
+        }
+    }
+    // One spare cell on every side, trimmed away at the end.
+    let size: [usize; 3] = std::array::from_fn(|i| (high[i] - low[i] + 2) as usize);
     let index = |[x, y, z]: [usize; 3]| (y * size[2] + z) * size[0] + x;
+    let shift = |cell: [i64; 3]| std::array::from_fn(|i| (cell[i] - low[i] + 1) as usize);
     let mut grid: Vec<Option<[u8; 3]>> = vec![None; size.iter().product()];
 
-    for part in Part::ALL {
-        let dim = part.size(skin.arms).map(|v| v as usize * s);
-        let min = part_min(part, skin.arms).map(|v| v * s + 1);
-        for local in positions(dim) {
+    for placed in &parts {
+        let (part, dim) = (placed.part, placed.dim);
+        for (cell, local) in placed.voxels() {
+            if (0..3).any(|i| local[i] < 0 || local[i] >= dim[i] as isize) {
+                continue;
+            }
+            let local = local.map(|v| v as usize);
             // Voxels on no face are enclosed, so their color is never read.
             let color = PRIORITY
                 .into_iter()
@@ -83,29 +185,31 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
                         .or_else(|| texel(skin, part, Layer::Base, face, at))
                 })
                 .unwrap_or_default();
-            grid[index(std::array::from_fn(|i| min[i] + local[i]))] = Some(color);
+            grid[index(shift(cell))].get_or_insert(color);
         }
     }
 
     // A second pass, so that no overlay takes the place of a later part's base.
     if o.overlay == Overlay::Relief {
-        for part in Part::ALL {
-            let dim = part.size(skin.arms).map(|v| v as usize * s);
-            let min = part_min(part, skin.arms).map(|v| v * s + 1);
-            for local in positions(dim) {
-                for face in PRIORITY {
-                    let Some((col, row)) = face_pixel(face, local, dim) else {
-                        continue;
-                    };
-                    let Some(color) = texel(skin, part, Layer::Overlay, face, [col / s, row / s])
-                    else {
-                        continue;
-                    };
-                    let out = normal(face);
-                    let cell = &mut grid[index(std::array::from_fn(|i| {
-                        (min[i] + local[i]).wrapping_add_signed(out[i])
-                    }))];
-                    cell.get_or_insert(color);
+        for placed in &parts {
+            let (part, dim) = (placed.part, placed.dim);
+            for (cell, local) in placed.voxels() {
+                if (0..3).any(|i| local[i] < -1 || local[i] > dim[i] as isize) {
+                    continue;
+                }
+                // Which way the voxel sticks out; edges and corners match no face.
+                let out: [isize; 3] = std::array::from_fn(|i| {
+                    isize::from(local[i] >= dim[i] as isize) - isize::from(local[i] < 0)
+                });
+                let Some(face) = PRIORITY.into_iter().find(|&f| normal(f) == out) else {
+                    continue;
+                };
+                let base = std::array::from_fn(|i| local[i].clamp(0, dim[i] as isize - 1) as usize);
+                let color = face_pixel(face, base, dim).and_then(|(col, row)| {
+                    texel(skin, part, Layer::Overlay, face, [col / s, row / s])
+                });
+                if let Some(color) = color {
+                    grid[index(shift(cell))].get_or_insert(color);
                 }
             }
         }
@@ -143,6 +247,92 @@ pub fn build(skin: &Skin, o: &Options) -> Voxels {
         size: trimmed.map(|v| v as u32),
         cells,
     }
+}
+
+/// A part scaled and posed, in voxels of the standing statue.
+struct Placed {
+    part: Part,
+    dim: [usize; 3],
+    min: [f64; 3],
+    pivot: [f64; 3],
+    /// Pitch, yaw and roll in radians, with the sign of a right-handed turn about x, y and z.
+    turn: [f64; 3],
+}
+
+impl Placed {
+    fn new(part: Part, arms: ArmModel, s: usize, pose: &Pose) -> Self {
+        let arm = part.size(arms)[0] as f64;
+        // Pivot in skin pixels, and the direction of a positive pitch and roll.
+        let (pivot, angles, pitch, roll) = match part {
+            Part::Head => ([8.0, 24.0, 4.0], pose.head, 1.0, 1.0),
+            Part::Body => ([8.0, 18.0, 4.0], [0; 3], 1.0, 1.0),
+            Part::RightArm => ([4.0 - arm / 2.0, 22.0, 4.0], pose.right_arm, -1.0, -1.0),
+            Part::LeftArm => ([12.0 + arm / 2.0, 22.0, 4.0], pose.left_arm, -1.0, 1.0),
+            Part::RightLeg => ([6.0, 12.0, 4.0], pose.right_leg, -1.0, -1.0),
+            Part::LeftLeg => ([10.0, 12.0, 4.0], pose.left_leg, -1.0, 1.0),
+        };
+        let [x, y, z] = angles.map(|a| f64::from(a).to_radians());
+        Self {
+            part,
+            dim: part.size(arms).map(|v| v as usize * s),
+            min: part_min(part, arms).map(|v| (v * s) as f64),
+            pivot: pivot.map(|v| v * s as f64),
+            turn: [pitch * x, y, roll * z],
+        }
+    }
+
+    /// Box around the turned part and its relief.
+    fn bounds(&self) -> [[i64; 3]; 2] {
+        let mut low = [f64::MAX; 3];
+        let mut high = [f64::MIN; 3];
+        let [pitch, yaw, roll] = self.turn;
+        for corner in 0..8 {
+            let v = std::array::from_fn(|i| {
+                let side = if corner >> i & 1 == 0 {
+                    -1.0
+                } else {
+                    self.dim[i] as f64 + 1.0
+                };
+                self.min[i] + side - self.pivot[i]
+            });
+            // Roll first, then pitch, then yaw.
+            let v = rotate(rotate(rotate(v, [0, 1], roll), [1, 2], pitch), [2, 0], yaw);
+            for i in 0..3 {
+                low[i] = low[i].min(v[i] + self.pivot[i]);
+                high[i] = high[i].max(v[i] + self.pivot[i]);
+            }
+        }
+        [low.map(|v| v.floor() as i64), high.map(|v| v.ceil() as i64)]
+    }
+
+    /// Every cell of the bounds with the voxel of the standing part found at its center. Looking
+    /// backwards from the cells leaves no holes, as turning the voxels forwards would.
+    fn voxels(&self) -> impl Iterator<Item = ([i64; 3], [isize; 3])> + '_ {
+        let [low, high] = self.bounds();
+        let [pitch, yaw, roll] = self.turn;
+        let size = std::array::from_fn(|i| (high[i] - low[i]) as usize);
+        positions(size).map(move |p| {
+            let cell: [i64; 3] = std::array::from_fn(|i| low[i] + p[i] as i64);
+            let v = std::array::from_fn(|i| cell[i] as f64 + 0.5 - self.pivot[i]);
+            let v = rotate(
+                rotate(rotate(v, [2, 0], -yaw), [1, 2], -pitch),
+                [0, 1],
+                -roll,
+            );
+            // The nudge settles centers that land on a voxel border after a quarter turn.
+            let local = std::array::from_fn(|i| {
+                (v[i] + self.pivot[i] - self.min[i] + 1e-9).floor() as isize
+            });
+            (cell, local)
+        })
+    }
+}
+
+/// Turns `v` by `angle` in the plane of axes `a` and `b`, from `a` towards `b`.
+fn rotate(mut v: [f64; 3], [a, b]: [usize; 2], angle: f64) -> [f64; 3] {
+    let (sin, cos) = angle.sin_cos();
+    (v[a], v[b]) = (cos * v[a] - sin * v[b], sin * v[a] + cos * v[b]);
+    v
 }
 
 /// Every `[x, y, z]` of a box, in the order of `Voxels::cells`.
@@ -215,6 +405,7 @@ mod tests {
                 scale,
                 overlay,
                 interior,
+                pose: Pose::default(),
             },
         )
     }
@@ -420,6 +611,84 @@ mod tests {
             for s in [1, 3] {
                 let v = model(skin, s, Overlay::Relief, Interior::Hollow);
                 assert_eq!(components(&v), 1, "{name} overlay, scale {s}");
+            }
+        }
+    }
+
+    fn posed(pose: Pose, arms: ArmModel, scale: u8, overlay: Overlay) -> Voxels {
+        let o = Options {
+            scale,
+            overlay,
+            pose,
+            ..Options::default()
+        };
+        build(&test_skin(arms), &o)
+    }
+
+    /// Mean position of the cells of one base face, as a fraction of the statue's box.
+    fn center(v: &Voxels, part: Part, face: Face) -> [f32; 3] {
+        let want = color(part, Layer::Base, face);
+        let size = v.size.map(|d| d as usize);
+        let found: Vec<[usize; 3]> = positions(size)
+            .zip(&v.cells)
+            .filter_map(|(p, c)| (*c == want).then_some(p))
+            .collect();
+        assert!(!found.is_empty());
+        std::array::from_fn(|i| {
+            let sum: f32 = found.iter().map(|p| p[i] as f32 + 0.5).sum();
+            sum / found.len() as f32 / size[i] as f32
+        })
+    }
+
+    #[test]
+    fn angle_signs() {
+        let hidden = |pose| posed(pose, ArmModel::Classic, 1, Overlay::Hidden);
+        let turned = |part, angles| {
+            let mut pose = Pose::default();
+            match part {
+                Part::Head => pose.head = angles,
+                Part::RightArm => pose.right_arm = angles,
+                Part::LeftArm => pose.left_arm = angles,
+                Part::RightLeg => pose.right_leg = angles,
+                _ => pose.left_leg = angles,
+            }
+            hidden(pose)
+        };
+        // Pitch: the tip of the arm ends up in front of everything.
+        let v = turned(Part::RightArm, [90, 0, 0]);
+        let tip = color(Part::RightArm, Layer::Base, Face::Bottom);
+        let front = v.size[2] - 1;
+        assert!((0..v.size[1]).any(|y| (0..v.size[0]).any(|x| at(&v, x, y, front) == tip)));
+        // Roll: each limb moves away from the body.
+        for (part, outwards) in [
+            (Part::RightArm, -1.0),
+            (Part::LeftArm, 1.0),
+            (Part::RightLeg, -1.0),
+            (Part::LeftLeg, 1.0),
+        ] {
+            let v = turned(part, [0, 0, 90]);
+            let x = center(&v, part, Face::Bottom)[0];
+            assert!((x - 0.5) * outwards > 0.3, "{part:?}: {x}");
+        }
+        // The head looks down with pitch and to the statue's left with yaw.
+        let level = center(&hidden(Pose::default()), Part::Head, Face::Front);
+        let down = center(&turned(Part::Head, [40, 0, 0]), Part::Head, Face::Front);
+        assert!(down[1] < level[1]);
+        let left = center(&turned(Part::Head, [0, 60, 0]), Part::Head, Face::Front);
+        assert!(left[0] > level[0] + 0.1);
+    }
+
+    #[test]
+    fn every_preset_is_one_face_connected_piece() {
+        for preset in Preset::ALL {
+            for s in 1..=3 {
+                for overlay in [Overlay::Relief, Overlay::Hidden] {
+                    for arms in ARMS {
+                        let v = posed(preset.pose(), arms, s, overlay);
+                        let found = components(&v);
+                        assert_eq!(found, 1, "{preset:?} scale {s} {overlay:?} {arms:?}");
+                    }
+                }
             }
         }
     }

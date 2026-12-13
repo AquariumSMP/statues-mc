@@ -39,6 +39,7 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
    - **Escala**: bloques por píxel, de 1 a 8. A escala 1 mide 32 de alto (hasta 34 con relieve). El programa avisa si supera la altura del mundo.
    - **2ª capa**: relieve (sobresale un bloque), plana (pintada encima) u oculta.
    - **Interior**: hueco o macizo (relleno de roca, `cobblestone`).
+   - **Pose**: De pie, Caminando, Saludando, Atacando, Minando, Sentado o Brazos arriba. En **Ángulos** se ajustan a mano la cabeza, los brazos y las piernas (el torso no se mueve); **Restablecer pose** vuelve a De pie. Cada pose es una estatua distinta: su pintura y progreso se guardan aparte, y los de la estatua de pie no cambian.
    - **Brillo, contraste, saturación**: cambian la skin antes de elegir los bloques.
    - **Estilo de color**: **Fiel** (el color más parecido, dando más peso al tono que a la claridad), **Liso** (prefiere texturas uniformes) o **Tramado** (mezcla dos bloques en un patrón fijo para acercarse más al color). Cambiarlo, igual que los ajustes anteriores, cambia los bloques pero no la forma: la pintura y el progreso se conservan. Si tienes una estatua a medio construir, ten en cuenta que esta versión puede elegir bloques distintos para las capas ya hechas.
    - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "solo" en "Piedra y variantes". La familia "Caros" viene desactivada.
@@ -67,7 +68,7 @@ Una paleta es la lista de bloques que puede usar la estatua. Para crear una, abr
 - **Reemplazar** cambia un bloque por otro en toda la estatua: botón "Cambiar por…" en los materiales, o clic derecho sobre un bloque en la vista 3D. Los reemplazos activos aparecen en el panel izquierdo, con "Quitar".
 - **Pintar**: elige la herramienta **Pincel** y un bloque, y haz clic en la vista 3D. Arrastrar sigue girando. **Deshacer** (o Ctrl+Z) revierte los últimos cambios y **Borrar pintura** quita todos los bloques pintados.
 
-La pintura va unida a la forma de la estatua (usuario, skin, escala, 2ª capa e interior): al cambiar de forma se guarda aparte y vuelve cuando recuperas la anterior. Los reemplazos valen para todas. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se conservan pero no se aplican (con aviso).
+La pintura va unida a la forma de la estatua (usuario, skin, escala, 2ª capa, interior y pose): al cambiar de forma se guarda aparte y vuelve cuando recuperas la anterior. Los reemplazos valen para todas. Al pasar a una versión en la que un bloque no existe, los cambios que lo usan se conservan pero no se aplican (con aviso).
 
 ## Construir por capas
 
@@ -148,5 +149,5 @@ El orden inverso evita que el bloque de estructura ocupe el sitio de un bloque y
 - Los colores de los bloques salen de las texturas de 26.4. En versiones antiguas (sobre todo antes de 1.14) alguna textura era distinta y el parecido puede ser menor.
 - Con la segunda capa en relieve, las aristas y esquinas de cada parte del cuerpo quedan sin rellenar.
 - Solo bloques completos: ni losas ni escaleras.
-- Solo la pose de pie y la skin actual de una cuenta de Java. No se pueden cargar PNG locales ni skins de Bedrock.
+- Solo la skin actual de una cuenta de Java. No se pueden cargar PNG locales ni skins de Bedrock.
 - No se admiten skins HD (más de 64x64).
