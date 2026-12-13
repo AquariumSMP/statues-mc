@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use crate::blocks::{BlockDef, McVersion, filler, find, nearest};
-use crate::color::{Adjust, adjust, to_oklab};
+use crate::blocks::{BlockDef, McVersion, dither_pair, filler, find, nearest};
+use crate::color::{Adjust, ColorStyle, adjust, bayer, to_oklab};
 use crate::model::{Cell, Options, Voxels};
 use crate::skin::Skin;
 
@@ -37,22 +37,33 @@ pub fn quantize(
             });
         i as u16 + 1
     };
-    let mut matched: HashMap<[u8; 3], u16> = HashMap::new();
+    // Per skin color: the block, the one dithered with it and its fraction.
+    let mut matched: HashMap<[u8; 3], (&'static BlockDef, &'static BlockDef, f32)> = HashMap::new();
     let mut fill = None;
     let mut cells = Vec::with_capacity(v.cells.len());
-    for cell in &v.cells {
+    let [sx, _, sz] = v.size;
+    for (at, cell) in (0u32..).zip(&v.cells) {
         cells.push(match *cell {
             Cell::Air => 0,
             Cell::Fill => *fill.get_or_insert_with(|| index(filler())),
-            Cell::Skin(rgb) => match matched.get(&rgb) {
-                Some(&k) => k,
-                None => {
-                    let lab = to_oklab(adjust(rgb, adj));
-                    let k = index(nearest(lab, pal).ok_or(EmptyPalette)?);
-                    matched.insert(rgb, k);
-                    k
-                }
-            },
+            Cell::Skin(rgb) => {
+                let (a, b, f) = match matched.get(&rgb) {
+                    Some(&m) => m,
+                    None => {
+                        let lab = to_oklab(adjust(rgb, adj));
+                        let m = if adj.style == ColorStyle::Tramado {
+                            dither_pair(lab, pal)
+                        } else {
+                            nearest(lab, pal, adj.style).map(|b| (b, b, 0.0))
+                        };
+                        let m = m.ok_or(EmptyPalette)?;
+                        matched.insert(rgb, m);
+                        m
+                    }
+                };
+                let cell = [at % sx, at / sx / sz, at / sx % sz];
+                index(if f > bayer(cell) { b } else { a })
+            }
         });
     }
     Ok(BlockGrid {
@@ -214,6 +225,17 @@ mod tests {
     const TUFF: &str = "minecraft:tuff";
     const DIRT: &str = "minecraft:cobblestone";
 
+    /// Saved paint and progress are filed under this exact text.
+    #[test]
+    fn default_key_keeps_its_format() {
+        use crate::skin::{ArmModel, test_skin};
+        let skin = test_skin(ArmModel::Classic);
+        assert_eq!(
+            geometry_key("Notch", &skin, &Options::default()),
+            "notch-1c1762232b05655f-1-Relief-Hollow"
+        );
+    }
+
     #[test]
     fn key_follows_the_geometry_only() {
         use crate::skin::{ArmModel, test_skin};
@@ -300,6 +322,24 @@ mod tests {
         assert_eq!(g.cells, [0, 1]);
         assert_eq!(g.palette.len(), 1);
         assert_eq!(g.palette[0].id, "minecraft:cobblestone");
+    }
+
+    #[test]
+    fn dithering_mixes_two_blocks_and_is_stable() {
+        let pal = palette(&VERSIONS[0], &family_ids(Family::Concrete));
+        let adj = Adjust {
+            style: ColorStyle::Tramado,
+            ..Adjust::default()
+        };
+        let v = Voxels {
+            size: [4, 4, 4],
+            cells: vec![Cell::Skin([180; 3]); 64],
+        };
+        let g = quantize(&v, &adj, &pal).unwrap();
+        assert_eq!(g.palette.len(), 2);
+        assert_eq!(quantize(&v, &adj, &pal).unwrap().cells, g.cells);
+        let one = quantize(&v, &adj, &pal[..1]).unwrap();
+        assert!(one.cells.iter().all(|&c| c == 1));
     }
 
     #[test]

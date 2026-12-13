@@ -12,6 +12,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [234, 237, 237],
+        spread: 0.034,
         family: Family::Wool,
     },
     BlockDef {
@@ -24,6 +25,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [241, 119, 22],
+        spread: 0.029,
         family: Family::Wool,
     },
     BlockDef {
@@ -36,6 +38,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [190, 70, 181],
+        spread: 0.032,
         family: Family::Wool,
     },
     BlockDef {
@@ -48,6 +51,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [60, 176, 218],
+        spread: 0.044,
         family: Family::Wool,
     },
     BlockDef {
@@ -60,6 +64,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 4,
         }),
         rgb: [249, 198, 41],
+        spread: 0.027,
         family: Family::Wool,
     },
     BlockDef {
@@ -72,6 +77,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 5,
         }),
         rgb: [113, 186, 26],
+        spread: 0.026,
         family: Family::Wool,
     },
     BlockDef {
@@ -84,6 +90,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 6,
         }),
         rgb: [238, 144, 173],
+        spread: 0.047,
         family: Family::Wool,
     },
     BlockDef {
@@ -96,6 +103,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 7,
         }),
         rgb: [63, 69, 72],
+        spread: 0.021,
         family: Family::Wool,
     },
     BlockDef {
@@ -108,6 +116,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 8,
         }),
         rgb: [142, 143, 135],
+        spread: 0.028,
         family: Family::Wool,
     },
     BlockDef {
@@ -120,6 +129,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 9,
         }),
         rgb: [21, 138, 145],
+        spread: 0.028,
         family: Family::Wool,
     },
     BlockDef {
@@ -132,6 +142,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 10,
         }),
         rgb: [123, 43, 173],
+        spread: 0.030,
         family: Family::Wool,
     },
     BlockDef {
@@ -144,6 +155,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 11,
         }),
         rgb: [53, 58, 158],
+        spread: 0.022,
         family: Family::Wool,
     },
     BlockDef {
@@ -156,6 +168,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 12,
         }),
         rgb: [115, 72, 41],
+        spread: 0.026,
         family: Family::Wool,
     },
     BlockDef {
@@ -168,6 +181,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 13,
         }),
         rgb: [85, 110, 28],
+        spread: 0.032,
         family: Family::Wool,
     },
     BlockDef {
@@ -180,6 +194,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 14,
         }),
         rgb: [161, 40, 35],
+        spread: 0.023,
         family: Family::Wool,
     },
     BlockDef {
@@ -192,6 +207,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 15,
         }),
         rgb: [22, 22, 27],
+        spread: 0.029,
         family: Family::Wool,
     },
     BlockDef {
@@ -204,6 +220,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [207, 213, 214],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -216,6 +233,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [224, 97, 1],
+        spread: 0.003,
         family: Family::Concrete,
     },
     BlockDef {
@@ -228,6 +246,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [169, 48, 159],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -240,6 +259,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [36, 137, 199],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -252,6 +272,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 4,
         }),
         rgb: [241, 175, 21],
+        spread: 0.003,
         family: Family::Concrete,
     },
     BlockDef {
@@ -264,6 +285,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 5,
         }),
         rgb: [94, 169, 25],
+        spread: 0.003,
         family: Family::Concrete,
     },
     BlockDef {
@@ -276,6 +298,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 6,
         }),
         rgb: [214, 101, 143],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -288,6 +311,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 7,
         }),
         rgb: [55, 58, 62],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -300,6 +324,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 8,
         }),
         rgb: [125, 125, 115],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -312,6 +337,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 9,
         }),
         rgb: [21, 119, 136],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -324,6 +350,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 10,
         }),
         rgb: [100, 32, 156],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -336,6 +363,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 11,
         }),
         rgb: [45, 47, 143],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -348,6 +376,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 12,
         }),
         rgb: [96, 60, 32],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -360,6 +389,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 13,
         }),
         rgb: [73, 91, 36],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -372,6 +402,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 14,
         }),
         rgb: [142, 33, 33],
+        spread: 0.002,
         family: Family::Concrete,
     },
     BlockDef {
@@ -384,6 +415,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 15,
         }),
         rgb: [8, 10, 15],
+        spread: 0.004,
         family: Family::Concrete,
     },
     BlockDef {
@@ -396,6 +428,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [210, 178, 161],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -408,6 +441,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [162, 84, 38],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -420,6 +454,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [150, 88, 109],
+        spread: 0.007,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -432,6 +467,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [114, 109, 138],
+        spread: 0.005,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -444,6 +480,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 4,
         }),
         rgb: [186, 133, 35],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -456,6 +493,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 5,
         }),
         rgb: [104, 118, 53],
+        spread: 0.007,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -468,6 +506,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 6,
         }),
         rgb: [162, 78, 79],
+        spread: 0.007,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -480,6 +519,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 7,
         }),
         rgb: [58, 42, 36],
+        spread: 0.004,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -492,6 +532,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 8,
         }),
         rgb: [135, 107, 98],
+        spread: 0.005,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -504,6 +545,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 9,
         }),
         rgb: [87, 91, 91],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -516,6 +558,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 10,
         }),
         rgb: [118, 70, 86],
+        spread: 0.007,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -528,6 +571,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 11,
         }),
         rgb: [74, 60, 91],
+        spread: 0.005,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -540,6 +584,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 12,
         }),
         rgb: [77, 51, 36],
+        spread: 0.005,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -552,6 +597,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 13,
         }),
         rgb: [76, 83, 42],
+        spread: 0.004,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -564,6 +610,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 14,
         }),
         rgb: [143, 61, 47],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -576,6 +623,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 15,
         }),
         rgb: [37, 23, 16],
+        spread: 0.004,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -588,6 +636,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [152, 94, 68],
+        spread: 0.006,
         family: Family::Terracotta,
     },
     BlockDef {
@@ -600,6 +649,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [165, 134, 81],
+        spread: 0.067,
         family: Family::Planks,
     },
     BlockDef {
@@ -612,6 +662,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [117, 86, 49],
+        spread: 0.045,
         family: Family::Planks,
     },
     BlockDef {
@@ -624,6 +675,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [194, 177, 122],
+        spread: 0.058,
         family: Family::Planks,
     },
     BlockDef {
@@ -636,6 +688,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [164, 118, 84],
+        spread: 0.065,
         family: Family::Planks,
     },
     BlockDef {
@@ -648,6 +701,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 4,
         }),
         rgb: [170, 91, 51],
+        spread: 0.042,
         family: Family::Planks,
     },
     BlockDef {
@@ -660,6 +714,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 5,
         }),
         rgb: [68, 44, 21],
+        spread: 0.037,
         family: Family::Planks,
     },
     BlockDef {
@@ -672,6 +727,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [126, 126, 126],
+        spread: 0.027,
         family: Family::Stone,
     },
     BlockDef {
@@ -684,6 +740,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [152, 106, 89],
+        spread: 0.054,
         family: Family::Stone,
     },
     BlockDef {
@@ -696,6 +753,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [156, 109, 92],
+        spread: 0.050,
         family: Family::Stone,
     },
     BlockDef {
@@ -708,6 +766,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [193, 193, 193],
+        spread: 0.093,
         family: Family::Stone,
     },
     BlockDef {
@@ -720,6 +779,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 4,
         }),
         rgb: [197, 197, 198],
+        spread: 0.076,
         family: Family::Stone,
     },
     BlockDef {
@@ -732,6 +792,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 5,
         }),
         rgb: [137, 137, 138],
+        spread: 0.043,
         family: Family::Stone,
     },
     BlockDef {
@@ -744,6 +805,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 6,
         }),
         rgb: [135, 137, 136],
+        spread: 0.049,
         family: Family::Stone,
     },
     BlockDef {
@@ -756,6 +818,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [104, 165, 150],
+        spread: 0.074,
         family: Family::Masonry,
     },
     BlockDef {
@@ -768,6 +831,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [102, 173, 161],
+        spread: 0.056,
         family: Family::Masonry,
     },
     BlockDef {
@@ -780,6 +844,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [53, 95, 78],
+        spread: 0.067,
         family: Family::Masonry,
     },
     BlockDef {
@@ -792,6 +857,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [138, 99, 70],
+        spread: 0.072,
         family: Family::Other,
     },
     BlockDef {
@@ -804,6 +870,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [125, 90, 63],
+        spread: 0.078,
         family: Family::Other,
     },
     BlockDef {
@@ -816,6 +883,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 1,
         }),
         rgb: [118, 123, 110],
+        spread: 0.064,
         family: Family::Stone,
     },
     BlockDef {
@@ -828,6 +896,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 2,
         }),
         rgb: [120, 119, 120],
+        spread: 0.053,
         family: Family::Stone,
     },
     BlockDef {
@@ -840,6 +909,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 3,
         }),
         rgb: [122, 121, 122],
+        spread: 0.066,
         family: Family::Stone,
     },
     BlockDef {
@@ -852,6 +922,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [114, 121, 103],
+        spread: 0.081,
         family: Family::Stone,
     },
     BlockDef {
@@ -864,6 +935,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [132, 132, 132],
+        spread: 0.085,
         family: Family::Stone,
     },
     BlockDef {
@@ -876,6 +948,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [124, 124, 124],
+        spread: 0.052,
         family: Family::Stone,
     },
     BlockDef {
@@ -888,6 +961,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [153, 101, 89],
+        spread: 0.071,
         family: Family::Masonry,
     },
     BlockDef {
@@ -900,6 +974,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [217, 204, 158],
+        spread: 0.047,
         family: Family::Masonry,
     },
     BlockDef {
@@ -912,6 +987,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [188, 100, 31],
+        spread: 0.042,
         family: Family::Masonry,
     },
     BlockDef {
@@ -924,6 +1000,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [99, 40, 40],
+        spread: 0.042,
         family: Family::Other,
     },
     BlockDef {
@@ -936,6 +1013,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [220, 224, 159],
+        spread: 0.047,
         family: Family::Other,
     },
     BlockDef {
@@ -948,6 +1026,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [46, 23, 27],
+        spread: 0.034,
         family: Family::Masonry,
     },
     BlockDef {
@@ -960,6 +1039,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [74, 8, 10],
+        spread: 0.053,
         family: Family::Masonry,
     },
     BlockDef {
@@ -972,6 +1052,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [171, 128, 171],
+        spread: 0.049,
         family: Family::Masonry,
     },
     BlockDef {
@@ -984,6 +1065,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [21, 14, 35],
+        spread: 0.087,
         family: Family::Other,
     },
     BlockDef {
@@ -996,6 +1078,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [249, 254, 254],
+        spread: 0.008,
         family: Family::Other,
     },
     BlockDef {
@@ -1008,6 +1091,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [161, 167, 180],
+        spread: 0.018,
         family: Family::Other,
     },
     BlockDef {
@@ -1020,6 +1104,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [236, 230, 223],
+        spread: 0.014,
         family: Family::Other,
     },
     BlockDef {
@@ -1032,6 +1117,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [117, 4, 3],
+        spread: 0.035,
         family: Family::Other,
     },
     BlockDef {
@@ -1044,6 +1130,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [143, 180, 251],
+        spread: 0.031,
         family: Family::Other,
     },
     BlockDef {
@@ -1056,6 +1143,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [247, 211, 69],
+        spread: 0.056,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1068,6 +1156,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [221, 221, 221],
+        spread: 0.044,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1080,6 +1169,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [113, 238, 229],
+        spread: 0.055,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1092,6 +1182,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [57, 206, 99],
+        spread: 0.084,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1104,6 +1195,7 @@ pub const BLOCKS: &[BlockDef] = &[
             data: 0,
         }),
         rgb: [31, 69, 141],
+        spread: 0.032,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1111,6 +1203,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 1952,
         legacy: None,
         rgb: [160, 160, 160],
+        spread: 0.044,
         family: Family::Stone,
     },
     BlockDef {
@@ -1118,6 +1211,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2230,
         legacy: None,
         rgb: [231, 155, 51],
+        spread: 0.091,
         family: Family::Other,
     },
     BlockDef {
@@ -1125,6 +1219,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [105, 50, 73],
+        spread: 0.055,
         family: Family::Planks,
     },
     BlockDef {
@@ -1132,6 +1227,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [45, 109, 104],
+        spread: 0.080,
         family: Family::Planks,
     },
     BlockDef {
@@ -1139,6 +1235,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [55, 51, 60],
+        spread: 0.051,
         family: Family::Stone,
     },
     BlockDef {
@@ -1146,6 +1243,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [51, 46, 55],
+        spread: 0.059,
         family: Family::Stone,
     },
     BlockDef {
@@ -1153,6 +1251,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [68, 64, 66],
+        spread: 0.047,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1160,6 +1259,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [81, 81, 83],
+        spread: 0.067,
         family: Family::Stone,
     },
     BlockDef {
@@ -1167,6 +1267,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [76, 76, 76],
+        spread: 0.062,
         family: Family::Stone,
     },
     BlockDef {
@@ -1174,6 +1275,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [75, 75, 75],
+        spread: 0.072,
         family: Family::Stone,
     },
     BlockDef {
@@ -1181,6 +1283,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [57, 57, 57],
+        spread: 0.049,
         family: Family::Stone,
     },
     BlockDef {
@@ -1188,6 +1291,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [111, 111, 105],
+        spread: 0.060,
         family: Family::Stone,
     },
     BlockDef {
@@ -1195,6 +1299,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [225, 226, 222],
+        spread: 0.050,
         family: Family::Stone,
     },
     BlockDef {
@@ -1202,6 +1307,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [136, 110, 94],
+        spread: 0.062,
         family: Family::Stone,
     },
     BlockDef {
@@ -1209,6 +1315,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [91, 111, 46],
+        spread: 0.049,
         family: Family::Other,
     },
     BlockDef {
@@ -1216,6 +1323,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [140, 104, 194],
+        spread: 0.087,
         family: Family::Other,
     },
     BlockDef {
@@ -1223,6 +1331,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3105,
         legacy: None,
         rgb: [119, 56, 50],
+        spread: 0.040,
         family: Family::Planks,
     },
     BlockDef {
@@ -1230,6 +1339,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3105,
         legacy: None,
         rgb: [139, 105, 80],
+        spread: 0.052,
         family: Family::Masonry,
     },
     BlockDef {
@@ -1237,6 +1347,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [47, 42, 50],
+        spread: 0.067,
         family: Family::Stone,
     },
     BlockDef {
@@ -1244,6 +1355,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2566,
         legacy: None,
         rgb: [57, 53, 62],
+        spread: 0.068,
         family: Family::Stone,
     },
     BlockDef {
@@ -1251,6 +1363,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [75, 75, 79],
+        spread: 0.053,
         family: Family::Stone,
     },
     BlockDef {
@@ -1258,6 +1371,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [69, 69, 70],
+        spread: 0.075,
         family: Family::Stone,
     },
     BlockDef {
@@ -1265,6 +1379,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [55, 55, 55],
+        spread: 0.049,
         family: Family::Stone,
     },
     BlockDef {
@@ -1272,6 +1387,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [57, 57, 58],
+        spread: 0.056,
         family: Family::Stone,
     },
     BlockDef {
@@ -1279,6 +1395,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3953,
         legacy: None,
         rgb: [99, 105, 101],
+        spread: 0.036,
         family: Family::Stone,
     },
     BlockDef {
@@ -1286,6 +1403,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3953,
         legacy: None,
         rgb: [102, 105, 98],
+        spread: 0.067,
         family: Family::Stone,
     },
     BlockDef {
@@ -1293,6 +1411,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3105,
         legacy: None,
         rgb: [143, 107, 80],
+        spread: 0.032,
         family: Family::Other,
     },
     BlockDef {
@@ -1300,6 +1419,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3463,
         legacy: None,
         rgb: [227, 180, 174],
+        spread: 0.042,
         family: Family::Planks,
     },
     BlockDef {
@@ -1307,6 +1427,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 3463,
         legacy: None,
         rgb: [196, 175, 82],
+        spread: 0.066,
         family: Family::Planks,
     },
     BlockDef {
@@ -1314,6 +1435,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 4189,
         legacy: None,
         rgb: [229, 219, 218],
+        spread: 0.065,
         family: Family::Planks,
     },
     BlockDef {
@@ -1321,6 +1443,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [194, 109, 82],
+        spread: 0.052,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1328,6 +1451,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [164, 126, 105],
+        spread: 0.050,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1335,6 +1459,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [109, 155, 113],
+        spread: 0.051,
         family: Family::Expensive,
     },
     BlockDef {
@@ -1342,6 +1467,7 @@ pub const BLOCKS: &[BlockDef] = &[
         since: 2724,
         legacy: None,
         rgb: [84, 165, 135],
+        spread: 0.056,
         family: Family::Expensive,
     },
 ];

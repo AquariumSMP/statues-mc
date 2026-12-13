@@ -14,7 +14,7 @@ use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, Tex
 
 use crate::blocks::{VERSIONS, find};
 use crate::cache::{self, Source};
-use crate::color::Adjust;
+use crate::color::{Adjust, ColorStyle};
 use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
 use crate::grid::{BlockGrid, Edits};
@@ -29,6 +29,11 @@ use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
+const STYLES: [(ColorStyle, &str); 3] = [
+    (ColorStyle::Fiel, "Fiel"),
+    (ColorStyle::Liso, "Liso"),
+    (ColorStyle::Tramado, "Tramado"),
+];
 const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Relief, "Relieve"),
     (Overlay::Flat, "Plana"),
@@ -231,6 +236,7 @@ impl App {
             brightness: s.adjust.brightness.clamp(-1.0, 1.0),
             contrast: s.adjust.contrast.clamp(0.0, 2.0),
             saturation: s.adjust.saturation.clamp(0.0, 2.0),
+            style: s.adjust.style,
         };
         if validate_username(&s.last_user) {
             self.username = s.last_user.clone();
@@ -577,6 +583,7 @@ impl App {
         sliders.push(ui.add(Slider::new(&mut a.brightness, -1.0..=1.0).text("Brillo")));
         sliders.push(ui.add(Slider::new(&mut a.contrast, 0.0..=2.0).text("Contraste")));
         sliders.push(ui.add(Slider::new(&mut a.saturation, 0.0..=2.0).text("Saturación")));
+        changed |= choice(ui, "Estilo de color", &mut a.style, &STYLES);
         if ui.button("Restablecer").clicked() {
             *a = Adjust::default();
             changed = true;

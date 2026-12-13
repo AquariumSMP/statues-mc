@@ -40,6 +40,7 @@ El diálogo de exportar necesita un portal de escritorio XDG (`xdg-desktop-porta
    - **2ª capa**: relieve (sobresale un bloque), plana (pintada encima) u oculta.
    - **Interior**: hueco o macizo (relleno de roca, `cobblestone`).
    - **Brillo, contraste, saturación**: cambian la skin antes de elegir los bloques.
+   - **Estilo de color**: **Fiel** (el color más parecido, dando más peso al tono que a la claridad), **Liso** (prefiere texturas uniformes) o **Tramado** (mezcla dos bloques en un patrón fijo para acercarse más al color). Cambiarlo, igual que los ajustes anteriores, cambia los bloques pero no la forma: la pintura y el progreso se conservan. Si tienes una estatua a medio construir, ten en cuenta que esta versión puede elegir bloques distintos para las capas ya hechas.
    - **Paleta**: qué bloques puede usar. En **Paletas** se eligen uno a uno o por familia; para usar solo piedra, pulsa "solo" en "Piedra y variantes". La familia "Caros" viene desactivada.
 3. En la vista 3D, arrastra para girar y usa la rueda para acercar.
 4. Debajo está la lista de materiales, con el total y los stacks. **Copiar** la pone en el portapapeles.

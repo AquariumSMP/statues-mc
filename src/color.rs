@@ -1,4 +1,16 @@
-/// Skin color tweaks applied before block matching.
+/// How blocks are picked for a color.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ColorStyle {
+    /// Closest color.
+    #[default]
+    Fiel,
+    /// Prefers plain textures over a closer noisy one.
+    Liso,
+    /// Mixes two blocks in a fixed 3D pattern.
+    Tramado,
+}
+
+/// Skin color tweaks applied before block matching, and how to match.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Adjust {
@@ -8,6 +20,7 @@ pub struct Adjust {
     pub contrast: f32,
     /// 0..2, neutral 1.
     pub saturation: f32,
+    pub style: ColorStyle,
 }
 
 impl Default for Adjust {
@@ -16,6 +29,7 @@ impl Default for Adjust {
             brightness: 0.0,
             contrast: 1.0,
             saturation: 1.0,
+            style: ColorStyle::Fiel,
         }
     }
 }
@@ -46,9 +60,30 @@ pub fn to_oklab(rgb: [u8; 3]) -> [f32; 3] {
     ]
 }
 
+/// Threshold in 0..1 of a cell in the 4x4x4 ordered-dithering pattern.
+pub fn bayer([x, y, z]: [u32; 3]) -> f32 {
+    let v: u32 = (0..2)
+        .map(|b| {
+            let bit = |n: u32| (n >> b) & 1;
+            (bit(x) << 2 | bit(y ^ x) << 1 | bit(z ^ y)) << (3 * (1 - b))
+        })
+        .sum();
+    (v as f32 + 0.5) / 64.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bayer_is_a_permutation() {
+        let mut seen: Vec<u32> = (0..64)
+            .map(|i| (bayer([i % 4, i / 16, i / 4 % 4]) * 64.0 - 0.5) as u32)
+            .collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..64).collect::<Vec<_>>());
+        assert_eq!(bayer([0; 3]), bayer([4, 8, 12]));
+    }
 
     #[test]
     fn oklab_white_black() {
