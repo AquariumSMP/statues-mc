@@ -14,12 +14,13 @@ use eframe::egui::{self, Color32, ComboBox, Panel, Rect, ScrollArea, Slider, Tex
 
 use crate::blocks::{VERSIONS, find};
 use crate::cache::{self, Source};
-use crate::color::Adjust;
+use crate::color::{Adjust, ColorStyle};
 use crate::config::{self, Loaded, PALETTES, PROGRESS, Progress, RawPalette, SETTINGS, Settings};
 use crate::export::{Format, export, formats_for, structure_limit};
 use crate::grid::{BlockGrid, Edits};
+use crate::items::Items;
 use crate::materials::{Line, materials};
-use crate::model::{Interior, Overlay};
+use crate::model::{Hand, Interior, Metal, Overlay, Pose, Preset, ToolKind};
 use crate::mojang::{FetchError, fetch_skin, validate_username};
 use crate::skin::Skin;
 use crate::textures;
@@ -29,10 +30,26 @@ use edit::{Choosing, Tool};
 use palettes::{Command, Editor, Library, icon};
 use state::{State, display_name, export_error, export_path, generate, materials_text, splits};
 
+const STYLES: [(ColorStyle, &str); 4] = [
+    (ColorStyle::Fiel, "Fiel"),
+    (ColorStyle::Liso, "Liso"),
+    (ColorStyle::Tramado, "Tramado"),
+    (ColorStyle::Clasico, "Clásico"),
+];
 const OVERLAYS: [(Overlay, &str); 3] = [
     (Overlay::Relief, "Relieve"),
     (Overlay::Flat, "Plana"),
     (Overlay::Hidden, "Oculta"),
+];
+
+const TOOLS: [(ToolKind, &str); 3] = [
+    (ToolKind::Ninguna, "Ninguna"),
+    (ToolKind::Pico, "Pico"),
+    (ToolKind::Espada, "Espada"),
+];
+const METALS: [(Metal, &str); 2] = [
+    (Metal::Diamante, "Diamante"),
+    (Metal::Netherita, "Netherita"),
 ];
 
 const PALETTES_KEPT: &str = "Los cambios de paletas no se guardarán: palettes.json está dañado";
@@ -77,19 +94,22 @@ enum Textures {
     /// Never asked for: flat colors.
     #[default]
     Off,
-    Loading(Receiver<Result<textures::Atlas, String>>),
+    Loading(Receiver<Result<(textures::Atlas, Items), String>>),
     Ready(TextureHandle, HashMap<String, Rect>),
     Failed(String),
 }
 
 /// Reads the cache, downloading it first if there is none.
-fn cached_atlas(dir: &std::path::Path) -> Result<textures::Atlas, String> {
+fn cached_atlas(dir: &std::path::Path) -> Result<(textures::Atlas, Items), String> {
     if textures::load_cached(dir).is_none() {
         textures::download(dir).map_err(|e| e.to_string())?;
+    } else if !textures::asked_items(dir) {
+        // An older cache: fetch the icons too, but it serves as it is if that fails.
+        let _ = textures::download(dir);
     }
-    textures::load_cached(dir)
-        .map(|tiles| textures::build_atlas(&tiles))
-        .ok_or_else(|| textures::TextureError::Disk.to_string())
+    let tiles =
+        textures::load_cached(dir).ok_or_else(|| textures::TextureError::Disk.to_string())?;
+    Ok((textures::build_atlas(&tiles), textures::load_items(dir)))
 }
 
 #[derive(Default)]
@@ -150,6 +170,10 @@ impl App {
     pub fn new(ctx: &egui::Context) -> Self {
         let mut app = Self::default();
         app.load_data(config::dir());
+        // Before any statue, since the icons shape it; the drawings do until there are some.
+        if let Some(dir) = textures::cache_dir() {
+            app.state.items = textures::load_items(&dir);
+        }
         if app.wants_textures() {
             app.load_textures(ctx);
         }
@@ -227,11 +251,25 @@ impl App {
         state.version = version.unwrap_or(&VERSIONS[VERSIONS.len() - 1]);
         state.options = s.options;
         state.options.scale = state.options.scale.clamp(1, 8);
+        // The sliders would clamp them later, without the statue noticing.
+        let pose = &mut state.options.pose;
+        for angles in [
+            &mut pose.head,
+            &mut pose.right_arm,
+            &mut pose.left_arm,
+            &mut pose.right_leg,
+            &mut pose.left_leg,
+        ] {
+            *angles = angles.map(|a| a.clamp(-180, 180));
+        }
+        pose.head[1] = pose.head[1].clamp(-90, 90);
         state.adjust = Adjust {
             brightness: s.adjust.brightness.clamp(-1.0, 1.0),
             contrast: s.adjust.contrast.clamp(0.0, 2.0),
             saturation: s.adjust.saturation.clamp(0.0, 2.0),
+            style: s.adjust.style,
         };
+        state.real_blocks = s.real_blocks;
         if validate_username(&s.last_user) {
             self.username = s.last_user.clone();
             self.last_user = s.last_user;
@@ -252,6 +290,7 @@ impl App {
             version: self.state.version.name.to_owned(),
             options: self.state.options,
             adjust: self.state.adjust,
+            real_blocks: self.state.real_blocks,
             last_user: self.last_user.clone(),
             // With the palettes unreadable, the one on screen is only a stand-in.
             palette: if self.keep_palettes {
@@ -391,7 +430,11 @@ impl App {
         };
         self.textures = match result.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Ok(Ok(atlas)) => {
+            Ok(Ok((atlas, items))) => {
+                if items != self.state.items {
+                    self.state.items = items;
+                    self.dirty = true;
+                }
                 let options = egui::TextureOptions::NEAREST;
                 let handle = ctx.load_texture("blocks", atlas.image, options);
                 Textures::Ready(handle, atlas.uv)
@@ -571,12 +614,47 @@ impl App {
 
         changed |= choice(ui, "2ª capa", &mut s.options.overlay, &OVERLAYS);
         changed |= choice(ui, "Interior", &mut s.options.interior, &INTERIORS);
+        let presets = Preset::ALL.map(|p| (p.pose(), preset_name(p)));
+        changed |= choice(ui, "Pose", &mut s.options.pose, &presets);
+        ui.collapsing("Ángulos", |ui| {
+            pose_sliders(ui, &mut s.options.pose, &mut sliders);
+            if ui.button("Restablecer pose").clicked() {
+                s.options.pose = Pose::default();
+                changed = true;
+            }
+        });
+
+        ui.separator();
+        let tools = &mut s.options.tools;
+        changed |= hand(ui, "Mano derecha", "derecha", &mut tools.right);
+        changed |= hand(ui, "Mano izquierda", "izquierda", &mut tools.left);
+        changed |= ui
+            .checkbox(&mut s.real_blocks, "Usar bloques reales")
+            .on_hover_text(
+                "La hoja usa el bloque de diamante o de netherita, esté o no en la paleta",
+            )
+            .changed();
+        let netherite = [tools.right, tools.left]
+            .iter()
+            .any(|h| h.kind != ToolKind::Ninguna && h.metal == Metal::Netherita);
+        let too_old =
+            find(Metal::Netherita.block()).is_some_and(|b| b.since > s.version.data_version);
+        if s.real_blocks && netherite && too_old {
+            warn(
+                ui,
+                &format!(
+                    "El bloque de netherita no existe en {}: se usan bloques de la paleta",
+                    s.version.name
+                ),
+            );
+        }
 
         ui.separator();
         let a = &mut s.adjust;
         sliders.push(ui.add(Slider::new(&mut a.brightness, -1.0..=1.0).text("Brillo")));
         sliders.push(ui.add(Slider::new(&mut a.contrast, 0.0..=2.0).text("Contraste")));
         sliders.push(ui.add(Slider::new(&mut a.saturation, 0.0..=2.0).text("Saturación")));
+        changed |= choice(ui, "Estilo de color", &mut a.style, &STYLES);
         if ui.button("Restablecer").clicked() {
             *a = Adjust::default();
             changed = true;
@@ -818,13 +896,56 @@ fn choice<T: Copy + PartialEq>(
     let before = *value;
     let selected = options.iter().find(|(v, _)| *v == before);
     ComboBox::from_label(label)
-        .selected_text(selected.map_or("", |(_, name)| name))
+        .selected_text(selected.map_or("Personalizada", |(_, name)| name))
         .show_ui(ui, |ui| {
             for &(option, name) in options {
                 ui.selectable_value(value, option, name);
             }
         });
     *value != before
+}
+
+fn preset_name(preset: Preset) -> &'static str {
+    match preset {
+        Preset::DePie => "De pie",
+        Preset::Caminando => "Caminando",
+        Preset::Saludando => "Saludando",
+        Preset::Atacando => "Atacando",
+        Preset::Minando => "Minando",
+        Preset::Sentado => "Sentado",
+        Preset::BrazosArriba => "Brazos arriba",
+    }
+}
+
+/// What one hand holds; true when it changed.
+fn hand(ui: &mut egui::Ui, label: &str, side: &str, hand: &mut Hand) -> bool {
+    let mut changed = choice(ui, label, &mut hand.kind, &TOOLS);
+    if hand.kind != ToolKind::Ninguna {
+        changed |= choice(ui, &format!("Metal ({side})"), &mut hand.metal, &METALS);
+    }
+    changed
+}
+
+/// Pitch and roll for every part that moves, and yaw for the head.
+fn pose_sliders(ui: &mut egui::Ui, pose: &mut Pose, responses: &mut Vec<egui::Response>) {
+    for (name, angles) in [
+        ("Cabeza", &mut pose.head),
+        ("Brazo derecho", &mut pose.right_arm),
+        ("Brazo izquierdo", &mut pose.left_arm),
+        ("Pierna derecha", &mut pose.right_leg),
+        ("Pierna izquierda", &mut pose.left_leg),
+    ] {
+        ui.label(name);
+        let head = name == "Cabeza";
+        let [pitch, yaw, roll] = angles;
+        let forward = if head { "Inclinación" } else { "Adelante" };
+        responses.push(ui.add(Slider::new(pitch, -180..=180).text(forward)));
+        if head {
+            responses.push(ui.add(Slider::new(yaw, -90..=90).text("Giro")));
+        }
+        let side = if head { "Ladeo" } else { "Separación" };
+        responses.push(ui.add(Slider::new(roll, -180..=180).text(side)));
+    }
 }
 
 impl eframe::App for App {
@@ -979,6 +1100,11 @@ mod tests {
         assert!(app.warnings.is_empty());
         app.state.version = &VERSIONS[0];
         app.state.options.scale = 3;
+        app.state.options.tools.left = Hand {
+            kind: ToolKind::Espada,
+            metal: Metal::Netherita,
+        };
+        app.state.real_blocks = true;
         app.last_user = "Notch".to_owned();
         app.run(
             Command::Create("Piedra".to_owned(), vec!["minecraft:stone"]),
@@ -1188,7 +1314,7 @@ mod tests {
     fn stored_values_are_checked_and_unknown_blocks_reported() {
         let dir = config::test_dir("ranges");
         std::fs::create_dir_all(&dir).unwrap();
-        let settings = r#"{"version":"0.1","options":{"scale":200},"adjust":{"contrast":1e39},
+        let settings = r#"{"version":"0.1","options":{"scale":200,"pose":{"head":[0,500,0]}},"adjust":{"contrast":1e39},
             "last_user":"../x","palette":"b"}"#;
         std::fs::write(dir.join(SETTINGS), settings).unwrap();
         let palettes = r#"[{"name":"a","blocks":[]},
@@ -1197,6 +1323,7 @@ mod tests {
         let app = stored(&dir);
         assert_eq!(app.state.version.name, VERSIONS[VERSIONS.len() - 1].name);
         assert_eq!(app.state.options.scale, 8);
+        assert_eq!(app.state.options.pose.head, [0, 90, 0]);
         assert!(app.state.adjust.contrast <= 2.0);
         assert_eq!(app.username, "");
         assert_eq!(app.state.allowed, ["minecraft:stone"]);
@@ -1227,8 +1354,8 @@ mod tests {
         app.textures = Textures::Loading(result);
         app.poll_textures(&ctx);
         assert!(app.atlas().is_none());
-        send.send(Ok(textures::build_atlas(&HashMap::new())))
-            .unwrap();
+        let atlas = textures::build_atlas(&HashMap::new());
+        send.send(Ok((atlas, Items::default()))).unwrap();
         app.poll_textures(&ctx);
         assert!(app.atlas().is_some());
         app.flat = true;

@@ -1,7 +1,7 @@
 //! Survival-obtainable blocks a statue can be built from.
 
 use crate::blocks_data::BLOCKS;
-use crate::color::to_oklab;
+use crate::color::{ColorStyle, to_oklab};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
@@ -31,6 +31,8 @@ pub struct BlockDef {
     pub since: u32,
     pub legacy: Option<Legacy>,
     pub rgb: [u8; 3],
+    /// How much the texture varies: mean OKLab distance of its pixels to `rgb`.
+    pub spread: f32,
     pub family: Family,
 }
 
@@ -99,15 +101,63 @@ pub fn default_allowed() -> Vec<&'static str> {
     cheap.map(|b| b.id).collect()
 }
 
-/// Closest block by OKLab distance.
-pub fn nearest(lab: [f32; 3], pal: &[&'static BlockDef]) -> Option<&'static BlockDef> {
-    let dist = |b: &BlockDef| {
-        let other = to_oklab(b.rgb);
-        (0..3).map(|i| (lab[i] - other[i]).powi(2)).sum::<f32>()
+/// Below this chroma a target color counts as gray.
+const GRAY: f32 = 0.03;
+
+/// How badly a block stands for a target color in OKLab; the lower the better. Chroma and hue
+/// weigh more than lightness, and noisy textures are penalized.
+fn distance([tl, ta, tb]: [f32; 3], block: &BlockDef, style: ColorStyle) -> f32 {
+    let [l, a, b] = to_oklab(block.rgb);
+    if style == ColorStyle::Clasico {
+        return (tl - l).powi(2) + (ta - a).powi(2) + (tb - b).powi(2);
+    }
+    let (target_chroma, chroma) = (ta.hypot(tb), a.hypot(b));
+    let dc = target_chroma - chroma;
+    // The part of the difference in the color plane that chroma does not explain.
+    let dh2 = ((ta - a).powi(2) + (tb - b).powi(2) - dc * dc).max(0.0);
+    let tint = if target_chroma < GRAY {
+        (2.0 * chroma).powi(2)
+    } else {
+        0.0
     };
+    let noise = if style == ColorStyle::Liso { 2.0 } else { 0.6 };
+    (tl - l).powi(2) + (1.5 * dc).powi(2) + 4.0 * dh2 + tint + (noise * block.spread).powi(2)
+}
+
+/// Best block for a color.
+pub fn nearest(
+    lab: [f32; 3],
+    pal: &[&'static BlockDef],
+    style: ColorStyle,
+) -> Option<&'static BlockDef> {
     pal.iter()
         .copied()
-        .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+        .map(|b| (distance(lab, b, style), b))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, b)| b)
+}
+
+/// The best block, the second best and which fraction of the second gets closest to the color
+/// when both are mixed. With a single block the fraction is 0.
+pub fn dither_pair(
+    lab: [f32; 3],
+    pal: &[&'static BlockDef],
+) -> Option<(&'static BlockDef, &'static BlockDef, f32)> {
+    let style = ColorStyle::Tramado;
+    let a = nearest(lab, pal, style)?;
+    let rest: Vec<_> = pal.iter().copied().filter(|b| b.id != a.id).collect();
+    let Some(b) = nearest(lab, &rest, style) else {
+        return Some((a, a, 0.0));
+    };
+    let (from, to) = (to_oklab(a.rgb), to_oklab(b.rgb));
+    let dot: f32 = (0..3).map(|i| (lab[i] - from[i]) * (to[i] - from[i])).sum();
+    let len: f32 = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum();
+    let f = if len > 0.0 {
+        (dot / len).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some((a, b, f))
 }
 
 /// Block for the solid interior, regardless of families and exclusions.
@@ -174,17 +224,109 @@ mod tests {
         let white = block("minecraft:white_concrete");
         let lab = to_oklab(white.rgb);
         let mut allowed = family_ids(Family::Concrete);
-        let first = nearest(lab, &palette(v, &allowed)).unwrap();
+        let first = nearest(lab, &palette(v, &allowed), ColorStyle::Fiel).unwrap();
         assert_eq!(first.id, white.id);
         allowed.retain(|&id| id != white.id);
-        let next = nearest(lab, &palette(v, &allowed)).unwrap();
+        let next = nearest(lab, &palette(v, &allowed), ColorStyle::Fiel).unwrap();
         assert_ne!(next.id, white.id);
         assert_eq!(next.family, Family::Concrete);
     }
 
+    fn pick(rgb: [u8; 3], style: ColorStyle) -> &'static BlockDef {
+        let latest = &VERSIONS[VERSIONS.len() - 1];
+        nearest(to_oklab(rgb), &available(latest), style).unwrap()
+    }
+
+    /// Lightness, chroma and hue in degrees.
+    fn lch(rgb: [u8; 3]) -> [f32; 3] {
+        let [l, a, b] = to_oklab(rgb);
+        [l, a.hypot(b), b.atan2(a).to_degrees()]
+    }
+
+    #[test]
+    fn grays_black_and_white_stay_untinted() {
+        for v in [128, 60, 200] {
+            let b = pick([v; 3], ColorStyle::Fiel);
+            assert!(lch(b.rgb)[1] < 0.04, "{v}: {}", b.id);
+        }
+        let black = pick([0; 3], ColorStyle::Fiel).id;
+        assert!(
+            ["minecraft:black_concrete", "minecraft:black_wool"].contains(&black),
+            "{black}"
+        );
+        let white = pick([255; 3], ColorStyle::Fiel);
+        let [l, c, _] = lch(white.rgb);
+        assert!(l > 0.9 && c < 0.04, "{}", white.id);
+    }
+
+    #[test]
+    fn skin_tones_keep_their_hue() {
+        for rgb in [[198, 134, 66], [240, 190, 160]] {
+            let b = pick(rgb, ColorStyle::Fiel);
+            let [_, c, h] = lch(b.rgb);
+            assert!(
+                (h - lch(rgb)[2]).abs() < 35.0 && c > 0.03,
+                "{rgb:?}: {}",
+                b.id
+            );
+            assert!(
+                !b.id.ends_with("magenta_wool") && !b.id.ends_with("pink_wool"),
+                "{}",
+                b.id
+            );
+        }
+    }
+
+    #[test]
+    fn saturated_colors_keep_their_family() {
+        // Pure #ff0000 is left out: the formula puts it on orange concrete, 16 degrees away.
+        for rgb in [[220, 20, 20], [0, 0, 255], [0, 255, 0]] {
+            let b = pick(rgb, ColorStyle::Fiel);
+            let [_, c, h] = lch(b.rgb);
+            assert!(
+                (h - lch(rgb)[2]).abs() < 15.0 && c > 0.1,
+                "{rgb:?}: {}",
+                b.id
+            );
+        }
+    }
+
+    #[test]
+    fn smooth_never_picks_a_noisier_block() {
+        let mut differs = false;
+        for i in 0..216u32 {
+            let rgb = [i / 36, i / 6 % 6, i % 6].map(|v| (v * 51) as u8);
+            let (faithful, smooth) = (pick(rgb, ColorStyle::Fiel), pick(rgb, ColorStyle::Liso));
+            assert!(smooth.spread <= faithful.spread, "{rgb:?}");
+            differs |= smooth.id != faithful.id;
+        }
+        assert!(differs);
+    }
+
+    /// The matching of the first release, which people may be half way through building.
+    #[test]
+    fn classic_is_the_plain_oklab_distance() {
+        let latest = &VERSIONS[VERSIONS.len() - 1];
+        let pal = available(latest);
+        let mut differs = false;
+        for i in 0..4096u32 {
+            let rgb = [i / 256, i / 16 % 16, i % 16].map(|v| (v * 17) as u8);
+            let lab = to_oklab(rgb);
+            let far = |b: &&BlockDef| -> f32 {
+                let other = to_oklab(b.rgb);
+                (0..3).map(|i| (lab[i] - other[i]).powi(2)).sum()
+            };
+            let before = pal.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+            assert_eq!(pick(rgb, ColorStyle::Clasico).id, before.id, "{rgb:?}");
+            differs |= pick(rgb, ColorStyle::Fiel).id != before.id;
+        }
+        assert!(differs);
+        assert_eq!(ColorStyle::default(), ColorStyle::Fiel);
+    }
+
     #[test]
     fn nearest_empty_is_none() {
-        assert!(nearest([0.5, 0.0, 0.0], &[]).is_none());
+        assert!(nearest([0.5, 0.0, 0.0], &[], ColorStyle::Fiel).is_none());
     }
 
     #[test]

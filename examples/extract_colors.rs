@@ -13,6 +13,11 @@ const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manif
 const RELEASE: &str = "26.4";
 const V1_12: u32 = 1343;
 
+// The same color math the program matches with.
+#[allow(dead_code)]
+#[path = "../src/color.rs"]
+mod color;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Props = Vec<(&'static str, &'static str)>;
 
@@ -326,8 +331,9 @@ fn to_srgb(c: f64) -> u8 {
     (v * 255.0).round() as u8
 }
 
-/// Linear-light mean of the first 16x16 frame, which must be fully opaque.
-fn mean_color(png: &[u8]) -> Result<[u8; 3]> {
+/// Linear-light mean of the first 16x16 frame, which must be fully opaque, and the mean OKLab
+/// distance of its pixels to it.
+fn measure(png: &[u8]) -> Result<([u8; 3], f32)> {
     let img = image::load_from_memory(png)?.to_rgba8();
     if img.width() != 16 || img.height() < 16 {
         return Err(format!("unexpected size {}x{}", img.width(), img.height()).into());
@@ -344,10 +350,21 @@ fn mean_color(png: &[u8]) -> Result<[u8; 3]> {
             }
         }
     }
-    Ok(sum.map(|total| to_srgb(total / 256.0)))
+    let mean = sum.map(|total| to_srgb(total / 256.0));
+    let target = color::to_oklab(mean);
+    let mut spread = 0.0;
+    for y in 0..16 {
+        for x in 0..16 {
+            let [r, g, b, _] = img.get_pixel(x, y).0;
+            let lab = color::to_oklab([r, g, b]);
+            let squares: f32 = (0..3).map(|i| (lab[i] - target[i]).powi(2)).sum();
+            spread += squares.sqrt();
+        }
+    }
+    Ok((mean, spread / 256.0))
 }
 
-fn entry(block: &Block, rgb: [u8; 3]) -> String {
+fn entry(block: &Block, (rgb, spread): ([u8; 3], f32)) -> String {
     let legacy = match &block.legacy {
         None => "None".into(),
         Some((name, props, id, data)) => format!(
@@ -355,7 +372,7 @@ fn entry(block: &Block, rgb: [u8; 3]) -> String {
         ),
     };
     format!(
-        "BlockDef {{ id: \"minecraft:{}\", since: {}, legacy: {legacy}, rgb: {rgb:?}, family: Family::{} }},",
+        "BlockDef {{ id: \"minecraft:{}\", since: {}, legacy: {legacy}, rgb: {rgb:?}, spread: {spread:.3}, family: Family::{} }},",
         block.id, block.since, block.family
     )
 }
@@ -372,13 +389,13 @@ fn main() -> Result<()> {
     let mut failed = Vec::new();
     for block in blocks() {
         let path = format!("assets/minecraft/textures/block/{}.png", block.texture);
-        let color = (|| -> Result<[u8; 3]> {
+        let color = (|| -> Result<([u8; 3], f32)> {
             let mut png = Vec::new();
             jar.by_name(&path)?.take(1 << 20).read_to_end(&mut png)?;
-            mean_color(&png)
+            measure(&png)
         })();
         match color {
-            Ok(rgb) => writeln!(entries, "    {}", entry(&block, rgb))?,
+            Ok(measured) => writeln!(entries, "    {}", entry(&block, measured))?,
             Err(e) => failed.push(format!("minecraft:{} ({path}): {e}", block.id)),
         }
     }

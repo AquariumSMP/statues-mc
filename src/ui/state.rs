@@ -7,6 +7,7 @@ use crate::blocks::{McVersion, VERSIONS, default_allowed, palette};
 use crate::color::Adjust;
 use crate::export::{Format, structure_limit};
 use crate::grid::{BlockGrid, Edits, EmptyPalette, apply, quantize};
+use crate::items::Items;
 use crate::materials::Line;
 use crate::model::{Options, build};
 use crate::skin::Skin;
@@ -17,6 +18,10 @@ pub struct State {
     pub version: &'static McVersion,
     pub options: Options,
     pub adjust: Adjust,
+    /// Tool blades in the metal's own block. Changes blocks, not the shape.
+    pub real_blocks: bool,
+    /// The tools that can be held.
+    pub items: Items,
     /// Ids of the active palette.
     pub allowed: Vec<&'static str>,
     pub edits: Edits,
@@ -29,6 +34,8 @@ impl Default for State {
             version: &VERSIONS[VERSIONS.len() - 1],
             options: Options::default(),
             adjust: Adjust::default(),
+            real_blocks: false,
+            items: Items::default(),
             allowed: default_allowed(),
             edits: Edits::default(),
         }
@@ -37,9 +44,10 @@ impl Default for State {
 
 /// The one grid that is shown, counted and exported. `None` until there is a skin.
 pub fn generate(s: &State) -> Option<Result<BlockGrid, EmptyPalette>> {
-    let voxels = build(s.skin.as_ref()?, &s.options);
+    let voxels = build(s.skin.as_ref()?, &s.options, &s.items);
     let pal = palette(s.version, &s.allowed);
-    Some(quantize(&voxels, &s.adjust, &pal).map(|g| apply(g, &s.edits, s.version)))
+    let real = s.real_blocks.then_some(s.version);
+    Some(quantize(&voxels, &s.adjust, &pal, real).map(|g| apply(g, &s.edits, s.version)))
 }
 
 /// The chosen path with the extension of `f`; structure blocks also restrict the name.

@@ -173,7 +173,8 @@ impl App {
     /// and brought back when it returns. Without a skin there is no shape yet.
     pub(super) fn check_edits(&mut self) {
         if let Some(skin) = &self.state.skin {
-            let key = geometry_key(&self.loaded, skin, &self.state.options);
+            let icons = self.state.items.icons;
+            let key = geometry_key(&self.loaded, skin, &self.state.options, icons);
             if key != self.key {
                 self.save_progress();
                 self.key = key;

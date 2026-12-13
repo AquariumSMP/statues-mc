@@ -7,6 +7,7 @@ mod color;
 mod config;
 mod export;
 mod grid;
+mod items;
 mod materials;
 mod model;
 mod mojang;
